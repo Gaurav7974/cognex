@@ -57,9 +57,10 @@ class AuditLog:
         with self._append_lock:
             try:
                 with self._pool.get_connection() as conn:
+                    conn.execute("BEGIN IMMEDIATE")
                     # Fetch the previous entry's checksum (chain linkage).
                     prev_row = conn.execute(
-                        "SELECT checksum FROM audit_log ORDER BY created_at DESC LIMIT 1"
+                        "SELECT checksum FROM audit_log ORDER BY rowid DESC LIMIT 1"
                     ).fetchone()
                     prev_checksum = prev_row["checksum"] if prev_row else _GENESIS
 
@@ -182,35 +183,23 @@ class AuditLog:
     def verify_chain(
         self, project: str | None = None, limit: int = 200
     ) -> dict:
+        # Entries form one global chain. Check links before filtering, including
+        # intervening rows from other projects, without loading the log into RAM.
         with self._pool.get_connection() as conn:
-            if project:
-                rows = conn.execute(
-                    """
-                    SELECT log_id, event_type, session_id, payload,
-                           checksum, prev_checksum, created_at
-                    FROM   audit_log
-                    WHERE  project = ?
-                    ORDER  BY created_at ASC
-                    LIMIT  ?
-                    """,
-                    (project, limit),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    """
-                    SELECT log_id, event_type, session_id, payload,
-                           checksum, prev_checksum, created_at
-                    FROM   audit_log
-                    ORDER  BY created_at ASC
-                    LIMIT  ?
-                    """,
-                    (limit,),
-                ).fetchall()
+            rows = conn.execute("SELECT * FROM audit_log ORDER BY rowid")
+            return self._verify_rows(rows, project, limit)
 
+    @staticmethod
+    def _verify_rows(rows, project, limit):
+        checked = 0
         broken: list[str] = []
         expected_prev = _GENESIS
 
         for row in rows:
+            if checked >= limit:
+                break
+            if not project or row["project"] == project:
+                checked += 1
             log_id = row["log_id"]
             prev_checksum = _safe_get(row, "prev_checksum", _GENESIS) or _GENESIS
 
@@ -222,7 +211,12 @@ class AuditLog:
                 )
                 # Don't abort — continue to find all breaks.
 
-            payload = json.loads(row["payload"])
+            try:
+                payload = json.loads(row["payload"])
+            except (ValueError, TypeError):
+                broken.append(log_id)
+                expected_prev = row["checksum"]
+                continue
             checksum_input = (
                 f"{row['log_id']}:{row['event_type']}:{row['session_id'] or ''}:"
                 f"{json.dumps(payload, sort_keys=True)}:{prev_checksum}"
@@ -239,7 +233,7 @@ class AuditLog:
 
         return {
             "valid": len(broken) == 0,
-            "entries_checked": len(rows),
+            "entries_checked": checked,
             "first_broken_at": broken[0] if broken else None,
             "broken_entries": broken,
         }

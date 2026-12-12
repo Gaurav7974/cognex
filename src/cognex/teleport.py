@@ -359,8 +359,10 @@ class StateTransfer:
         decision_ledger=None,  # Optional DecisionLedger
         unit_store=None,  # Optional StateUnitStore
     ) -> StateBundle:
-        # v2.0: Serialize full memory content (not just IDs)
-        all_memories = engine.store.search(limit=9999)
+        project = engine.current_project
+        if not project:
+            raise ValueError("A project is required to export a bundle")
+        all_memories = engine.store.search(project=project, limit=-1)
         memories = tuple(m.as_dict() for m in all_memories)
         memory_ids = tuple(m.id for m in all_memories)  # Keep for backward compat
 
@@ -368,19 +370,18 @@ class StateTransfer:
         decisions = ()
         decision_ids = ()
         if decision_ledger is not None:
-            all_decisions = decision_ledger.get_all(limit=9999)
+            all_decisions = decision_ledger.get_all(project=project, limit=-1)
             decisions = tuple(d.as_dict() for d in all_decisions)
             decision_ids = tuple(d.id for d in all_decisions)
 
         trust_records = ()
         if trust_engine is not None:
-            trust_summary = trust_engine.get_trust_summary()
+            trust_summary = trust_engine.get_trust_summary(project=project)
             trust_records = tuple(r.as_dict() for r in trust_summary)
 
         cognitive_units = ()
         state_projections = ()
         if unit_store is not None:
-            project = engine.current_project or ""
             units = unit_store.get_bundle(project, scope=None)
             cognitive_units = tuple(u.as_dict() for u in units)
 
@@ -388,7 +389,6 @@ class StateTransfer:
             state_projections = tuple(chp.generate_state_view(u) for u in units)
 
         session_id = engine.current_session or ""
-        project = engine.current_project or ""
 
         bundle = StateBundle(
             source_host=source_host,
@@ -509,7 +509,6 @@ class StateTransfer:
 
         projections_validated = 0
         if bundle.state_projections:
-            chp = ChannelProtocol()
             for projection in bundle.state_projections:
                 if "unit_id" in projection:
                     projections_validated += 1

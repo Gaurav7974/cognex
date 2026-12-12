@@ -5,9 +5,13 @@ import json
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from heapq import nlargest
 from pathlib import Path
 
 from ._pool import ConnectionPool, execute_with_retry
+from .migrations import DECISIONS_SCHEMA
+from .review import Approval
+from .store import _FILLER, _terms
 
 
 @dataclass(frozen=True)
@@ -72,21 +76,8 @@ class DecisionLedger:
 
     def _init_db(self) -> None:
         with self._pool.get_connection() as conn:
+            conn.execute(DECISIONS_SCHEMA)
             conn.executescript("""
-                CREATE TABLE IF NOT EXISTS decisions (
-                    id              TEXT PRIMARY KEY,
-                    tool_used       TEXT DEFAULT '',
-                    alternatives    TEXT DEFAULT '[]',
-                    reasoning       TEXT DEFAULT '',
-                    context         TEXT DEFAULT '',
-                    project         TEXT DEFAULT '',
-                    outcome         TEXT DEFAULT '',
-                    outcome_success INTEGER,
-                    timestamp       TEXT NOT NULL,
-                    session_id      TEXT DEFAULT '',
-                    tags            TEXT DEFAULT '[]'
-                );
-
                 CREATE INDEX IF NOT EXISTS idx_decisions_project   ON decisions(project);
                 CREATE INDEX IF NOT EXISTS idx_decisions_tool      ON decisions(tool_used);
                 CREATE INDEX IF NOT EXISTS idx_decisions_timestamp ON decisions(timestamp DESC);
@@ -103,13 +94,14 @@ class DecisionLedger:
         project: str = "",
         session_id: str = "",
         tags: tuple[str, ...] = (),
+        approval: Approval | None = None,
     ) -> DecisionEntry:
         entry = DecisionEntry(
             tool_used=tool_used, alternatives=alternatives,
             reasoning=reasoning, context=context, project=project,
             session_id=session_id, tags=tags,
         )
-        self._save(entry)
+        self._save(entry, approval)
         return entry
 
     def record_outcome(
@@ -140,25 +132,33 @@ class DecisionLedger:
     def find_similar(
         self, context_query: str, project: str = "", limit: int = 5
     ) -> list[DecisionEntry]:
+        where = " WHERE project = ?" if project else ""
+        params = (project,) if project else ()
+        terms = set(_terms(context_query)) - _FILLER - {"we"}
+        if context_query.strip() and not terms:
+            return []
+
         with self._pool.get_connection() as conn:
-            words = context_query.split()
-            conditions: list[str] = []
-            params: list = []
-            for word in words:
-                conditions.append(
-                    "(context LIKE ? OR reasoning LIKE ? OR tool_used LIKE ? OR alternatives LIKE ?)"
-                )
-                params.extend([f"%{word}%"] * 4)
-            where = " AND ".join(conditions) if conditions else "1=1"
-            if project:
-                where += " AND project = ?"
-                params.append(project)
-            params.append(limit)
-            rows = conn.execute(
-                f"SELECT * FROM decisions WHERE {where} ORDER BY timestamp DESC LIMIT ?",
-                params,
-            ).fetchall()
-        return [self._row_to_entry(r) for r in rows]
+            sql = "SELECT * FROM decisions" + where
+            if not terms:
+                rows = conn.execute(sql + " ORDER BY timestamp DESC LIMIT ?", (*params, limit))
+                return [self._row_to_entry(row) for row in rows]
+
+            # Stream scoped rows and retain only the best hits. Match whole terms
+            # so identifiers and SQL wildcard characters cannot broaden a search.
+            def matches():
+                for row in conn.execute(sql, params):
+                    text = " ".join(row[k] or "" for k in (
+                        "context", "reasoning", "tool_used", "alternatives"
+                    ))
+                    overlap = len(terms.intersection(_terms(text)))
+                    if overlap:
+                        yield overlap, row
+
+            ranked = nlargest(limit, matches(), key=lambda hit: (
+                hit[0], hit[1]["timestamp"], hit[1]["id"]
+            ))
+            return [self._row_to_entry(row) for _, row in ranked]
 
     def get_successful(
         self, tool_used: str = "", project: str = "", limit: int = 10
@@ -213,27 +213,33 @@ class DecisionLedger:
             return conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0]
 
 
-    def _save(self, entry: DecisionEntry) -> None:
-        with self._pool.get_connection() as conn:
-            execute_with_retry(
-                conn,
-                """
-                INSERT OR REPLACE INTO decisions
-                (id, tool_used, alternatives, reasoning, context, project,
-                 outcome, outcome_success, timestamp, session_id, tags)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    entry.id, entry.tool_used,
-                    json.dumps(list(entry.alternatives)), entry.reasoning,
-                    entry.context, entry.project,
-                    entry.outcome,
-                    int(entry.outcome_success) if entry.outcome_success is not None else None,
-                    entry.timestamp.isoformat(), entry.session_id,
-                    json.dumps(list(entry.tags)),
-                ),
-            )
+    def _save(self, entry: DecisionEntry, approval: Approval | None = None) -> None:
+        with self._pool.get_connection() as conn, conn:
+            if approval:
+                approval.consume(conn)
+            self._write(conn, entry)
             conn.commit()
+
+    @staticmethod
+    def _write(conn, entry: DecisionEntry) -> None:
+        execute_with_retry(
+            conn,
+            """
+            INSERT OR REPLACE INTO decisions
+            (id, tool_used, alternatives, reasoning, context, project,
+             outcome, outcome_success, timestamp, session_id, tags)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                entry.id, entry.tool_used,
+                json.dumps(list(entry.alternatives)), entry.reasoning,
+                entry.context, entry.project,
+                entry.outcome,
+                int(entry.outcome_success) if entry.outcome_success is not None else None,
+                entry.timestamp.isoformat(), entry.session_id,
+                json.dumps(list(entry.tags)),
+            ),
+        )
 
     @staticmethod
     def _row_to_entry(row) -> DecisionEntry:

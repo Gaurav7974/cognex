@@ -17,6 +17,7 @@ from typing import Any
 from ._pool import ConnectionPool, execute_with_retry
 from .embeddings import EmbeddingEngine
 from .migrations import run_migrations
+from .review import Approval
 from .models import MemoryEntry, MemoryScope, MemoryType, SessionSnapshot
 
 logger = logging.getLogger(__name__)
@@ -49,7 +50,7 @@ def dated(memory: MemoryEntry) -> MemoryEntry:
     end = timestamp(memory.valid_to) if memory.valid_to else ""
     if not 0 <= memory.trust <= 1:
         raise ValueError("Trust must be between zero and one")
-    if end and end <= start:
+    if end and (end < start or (end == start and not memory.superseded_by)):
         raise ValueError("valid_to must be later than valid_from")
     return replace(memory, valid_from=start, valid_to=end, recorded_at=recorded)
 
@@ -127,13 +128,10 @@ class MemoryStore:
     def _save_tags(self, conn: sqlite3.Connection, memory_id: str, tags: tuple) -> None:
         if not tags:
             return
-        try:
-            conn.executemany(
-                "INSERT OR IGNORE INTO memory_tags (memory_id, tag) VALUES (?, ?)",
-                [(memory_id, t) for t in tags],
-            )
-        except sqlite3.OperationalError:
-            pass
+        conn.executemany(
+            "INSERT OR IGNORE INTO memory_tags (memory_id, tag) VALUES (?, ?)",
+            [(memory_id, t) for t in tags],
+        )
 
     def _delete_tags(self, conn: sqlite3.Connection, memory_id: str) -> None:
         try:
@@ -250,22 +248,13 @@ class MemoryStore:
         return chunks
 
     def _save_chunks(self, conn: sqlite3.Connection, memory_id: str, content: str) -> None:
-        try:
-            conn.execute("DELETE FROM memory_chunks WHERE memory_id = ?", (memory_id,))
-        except sqlite3.OperationalError:
-            return
-        chunks = self._chunk_content(content)
-        if not chunks:
-            return
-        rows = [(uuid.uuid4().hex[:12], memory_id, ci, text) for ci, text in chunks]
-        try:
-            conn.executemany(
-                "INSERT INTO memory_chunks (chunk_id, memory_id, chunk_index, text) "
-                "VALUES (?, ?, ?, ?)",
-                rows,
-            )
-        except sqlite3.OperationalError:
-            pass
+        conn.execute("DELETE FROM memory_chunks WHERE memory_id = ?", (memory_id,))
+        rows = [(uuid.uuid4().hex[:12], memory_id, ci, text)
+                for ci, text in self._chunk_content(content)]
+        conn.executemany(
+            "INSERT INTO memory_chunks (chunk_id, memory_id, chunk_index, text) VALUES (?, ?, ?, ?)",
+            rows,
+        )
 
     def _delete_chunks(self, conn: sqlite3.Connection, memory_id: str) -> None:
         try:
@@ -280,20 +269,23 @@ class MemoryStore:
         except sqlite3.OperationalError:
             return False
 
-    def save(self, memory: MemoryEntry, session_id: str = "", supersedes: str = "") -> MemoryEntry:
+    def save(self, memory: MemoryEntry, session_id: str = "", supersedes: str = "",
+             *, approval: Approval | None = None) -> MemoryEntry:
         explicit_start = bool(memory.valid_from)
         memory = dated(memory)
         content_hash = hashlib.sha256(memory.content.encode()).hexdigest()[:16]
 
         with self._connect() as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
+            if approval:
+                approval.consume(conn)
             existing = execute_with_retry(
                 conn,
                 "SELECT * FROM memories WHERE content_hash = ? AND project = ? "
-                "AND superseded_by IS NULL AND type = ? AND scope = ? "
-                "AND (? = 0 OR valid_from = ?) AND COALESCE(valid_to, '') = ? LIMIT 1",
+                "AND prior_score IS NULL AND superseded_by IS NULL AND type = ? AND scope = ? "
+                "AND ((? = 0 AND valid_from <= ?) OR valid_from = ?) AND COALESCE(valid_to, '') = ? LIMIT 1",
                 (content_hash, memory.project, memory.type.value, memory.scope.value,
-                 explicit_start, memory.valid_from, memory.valid_to),
+                 explicit_start, memory.valid_from, memory.valid_from, memory.valid_to),
             ).fetchone()
 
             if supersedes:
@@ -324,35 +316,7 @@ class MemoryStore:
             if existing:
                 return self._row_to_memory(existing)
 
-            execute_with_retry(
-                conn,
-                """
-                INSERT INTO memories
-                (id, type, scope, content, context, relevance_score,
-                 created_at, last_accessed, access_count, project, tags,
-                 content_hash, gist, valid_from, valid_to, recorded_at, origin, trust)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    memory.id,
-                    memory.type.value,
-                    memory.scope.value,
-                    memory.content,
-                    memory.context,
-                    memory.relevance_score,
-                    memory.created_at.isoformat(),
-                    memory.last_accessed.isoformat() if memory.last_accessed else None,
-                    memory.access_count,
-                    memory.project,
-                    json.dumps(list(memory.tags)),
-                    content_hash,
-                    self._make_gist(memory.content),
-                    memory.valid_from, memory.valid_to or None, memory.recorded_at,
-                    memory.origin, memory.trust,
-                ),
-            )
-            self._save_tags(conn, memory.id, memory.tags)
-            self._save_chunks(conn, memory.id, memory.content)
+            self._insert_memory(conn, memory, content_hash)
             if session_id:
                 self._log_access(conn, session_id, memory.id)
             conn.commit()
@@ -361,6 +325,52 @@ class MemoryStore:
                 self._save_embedding(conn, memory.id, memory.content)
 
         return memory
+
+    def _insert_memory(self, conn, memory: MemoryEntry, content_hash: str) -> None:
+        execute_with_retry(
+            conn,
+            """
+            INSERT INTO memories
+            (id, type, scope, content, context, relevance_score,
+             created_at, last_accessed, access_count, project, tags,
+             content_hash, gist, valid_from, valid_to, recorded_at, origin, trust)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                memory.id,
+                memory.type.value,
+                memory.scope.value,
+                memory.content,
+                memory.context,
+                memory.relevance_score,
+                memory.created_at.isoformat(),
+                memory.last_accessed.isoformat() if memory.last_accessed else None,
+                memory.access_count,
+                memory.project,
+                json.dumps(list(memory.tags)),
+                content_hash,
+                self._make_gist(memory.content),
+                memory.valid_from, memory.valid_to or None, memory.recorded_at,
+                memory.origin, memory.trust,
+            ),
+        )
+        self._save_tags(conn, memory.id, memory.tags)
+        self._save_chunks(conn, memory.id, memory.content)
+
+    def replace_from_sync(self, conn, memory: MemoryEntry, original_end, prior_score) -> None:
+        """Replace within the caller's transaction, preserving IDs and temporal history."""
+        checked = dated(memory)
+        if memory.recorded_at:
+            checked = replace(checked, recorded_at=timestamp(memory.recorded_at))
+        digest = hashlib.sha256(checked.content.encode()).hexdigest()[:16]
+        conn.execute("DELETE FROM memories WHERE id = ?", (checked.id,))
+        self._insert_memory(conn, checked, digest)
+        conn.execute(
+            "UPDATE memories SET superseded_by=?, original_end=?, prior_score=? WHERE id=?",
+            (checked.superseded_by or None, timestamp(original_end) if original_end else None,
+             prior_score, checked.id),
+        )
+        self._save_embedding(conn, checked.id, checked.content)
 
     def save_many(self, memories: list[MemoryEntry], session_id: str = "") -> int:
         if not memories:
@@ -373,13 +383,15 @@ class MemoryStore:
             placeholders = ",".join("?" * len(projects))
             rows = conn.execute(
                 "SELECT project, content_hash, type, scope, valid_from, valid_to FROM memories "
-                f"WHERE superseded_by IS NULL AND project IN ({placeholders})",
+                f"WHERE superseded_by IS NULL AND prior_score IS NULL AND project IN ({placeholders})",
                 projects,
             )
             seen = set()
+            earliest = {}
             for row in rows:
                 seen.add((*row[:4], row[4], row[5]))
-                seen.add((*row[:4], "", row[5]))
+                key = (*row[:4], row[5])
+                earliest[key] = min(earliest.get(key, row[4]), row[4])
 
             to_insert: list[tuple] = []
             tag_rows: list[tuple[str, str]] = []
@@ -389,10 +401,12 @@ class MemoryStore:
                 m = dated(m)
                 content_hash = hashlib.sha256(m.content.encode()).hexdigest()[:16]
                 key = (m.project, content_hash, m.type.value, m.scope.value)
-                if (*key, m.valid_from if start else "", m.valid_to or None) in seen:
+                interval = (*key, m.valid_from, m.valid_to or None)
+                group = (*key, m.valid_to or None)
+                if interval in seen or (not start and group in earliest and earliest[group] <= m.valid_from):
                     continue
-                seen.add((*key, "", m.valid_to or None))
-                seen.add((*key, m.valid_from, m.valid_to or None))
+                earliest[group] = min(earliest.get(group, m.valid_from), m.valid_from)
+                seen.add(interval)
                 to_insert.append((
                     m.id,
                     m.type.value,
@@ -593,6 +607,7 @@ class MemoryStore:
         recency_days: int = 0,
         valid_at: str = "",
         known_at: str = "",
+        reply_to: tuple[str, ...] = (),
     ) -> list[MemoryEntry]:
         at = timestamp(valid_at) if valid_at else datetime.now(timezone.utc).isoformat(timespec="microseconds")
         params = {"at": at, "limit": limit, "minimum": min_relevance}
@@ -614,6 +629,15 @@ class MemoryStore:
                 where.append(f"m.{column} = :{column}")
                 params[column] = value if isinstance(value, str) else value.value
         order = []
+        if reply_to:
+            if not project:
+                raise ValueError("Reply lookup requires a project")
+            placeholders = []
+            for i, parent in enumerate(reply_to):
+                params[f"reply{i}"] = f"reply-{parent}"
+                placeholders.append(f":reply{i}")
+            where.append("m.id IN (SELECT memory_id FROM memory_tags "
+                         f"WHERE tag IN ({','.join(placeholders)}))")
         if boost_project:
             params["boost"] = boost_project
             order.append("(m.project = :boost) DESC")
@@ -648,13 +672,16 @@ class MemoryStore:
             if query and not terms:
                 return []
             if terms and self._fts5_available(conn):
-                sources = ["""SELECT m.rowid AS mid, -bm25(memories_fts) AS score
-                              FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid
-                              WHERE memories_fts MATCH :match"""]
+                # SQLite can repeat MATCH for every row in the project index.
+                # CROSS JOIN keeps FTS first, with all filters applied before LIMIT.
+                join = "CROSS JOIN" if project else "JOIN"
+                sources = [f"""SELECT m.rowid AS mid, -bm25(memories_fts) AS score
+                               FROM memories_fts {join} memories m ON m.rowid = memories_fts.rowid
+                               WHERE memories_fts MATCH :match"""]
                 if self._chunks_fts5_available(conn):
-                    sources.append("""SELECT m.rowid AS mid, -bm25(memory_chunks_fts) AS score
-                        FROM memory_chunks_fts JOIN memory_chunks c ON c.rowid = memory_chunks_fts.rowid
-                        JOIN memories m ON m.id = c.memory_id WHERE memory_chunks_fts MATCH :match""")
+                    sources.append(f"""SELECT m.rowid AS mid, -bm25(memory_chunks_fts) AS score
+                        FROM memory_chunks_fts {join} memory_chunks c ON c.rowid = memory_chunks_fts.rowid
+                        {join} memories m ON m.id = c.memory_id WHERE memory_chunks_fts MATCH :match""")
                 constraints = " AND ".join(where)
                 matches = " UNION ALL ".join(f"{source} AND {constraints}" for source in sources)
                 # Materialize BM25 before aggregating passages by parent row.
@@ -706,17 +733,18 @@ class MemoryStore:
         return self.search(memory_type=mtype, limit=limit)
 
 
-    def preview_decay(self, factor: float, modifiers: dict[str, float]) -> list[dict]:
+    def preview_decay(self, factor: float, modifiers: dict[str, float], project: str = "") -> list[dict]:
         with self._connect() as conn:
-            return list(self._decay_changes(conn, factor, modifiers))
+            return list(self._decay_changes(conn, factor, modifiers, project))
 
     @staticmethod
-    def _decay_changes(conn, factor, modifiers):
+    def _decay_changes(conn, factor, modifiers, project=""):
         if not 0 <= factor <= 1:
             raise ValueError("Decay factor must be between 0 and 1")
         rows = conn.execute(
             "SELECT id, project, relevance_score, trust, access_count FROM memories "
-            "WHERE prior_score IS NULL AND superseded_by IS NULL ORDER BY id"
+            "WHERE prior_score IS NULL AND superseded_by IS NULL "
+            "AND (? = '' OR project = ?) ORDER BY id", (project, project),
         )
         for row in rows:
             score = row["relevance_score"]
@@ -729,10 +757,10 @@ class MemoryStore:
                     "after": after, "demote": after < 0.01, "delete": after < 0.01,
                 }
 
-    def decay_all(self, factor: float = 0.95, modifiers: dict[str, float] | None = None) -> int:
+    def decay_all(self, factor: float = 0.95, modifiers: dict[str, float] | None = None, project: str = "") -> int:
         with self._connect() as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
-            changes = list(self._decay_changes(conn, factor, modifiers or {}))
+            changes = list(self._decay_changes(conn, factor, modifiers or {}, project))
             conn.executemany(
                 "UPDATE memories SET relevance_score = :after, "
                 "prior_score = CASE WHEN :demote THEN :before END WHERE id = :id",
@@ -845,12 +873,35 @@ class MemoryStore:
         return results
 
 
-    def save_session(self, session: SessionSnapshot) -> SessionSnapshot:
-        with self._connect() as conn:
+    def reserve_session(self, session_id: str, project: str, started_at: str) -> str:
+        if not session_id:
+            raise ValueError("Session ID required")
+        handle = uuid.uuid4().hex
+        with self._connect() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM sessions WHERE session_id=?", (session_id,)).fetchone():
+                raise ValueError("Session ID already used")
+            inserted = conn.execute(
+                "INSERT OR IGNORE INTO agent_sessions VALUES (?, ?, ?, ?)",
+                (handle, session_id, project, started_at),
+            )
+            if not inserted.rowcount:
+                raise ValueError("Session ID already active")
+        return handle
+
+    def save_session(self, session: SessionSnapshot, handle: str = "") -> SessionSnapshot:
+        with self._connect() as conn, conn:
+            if handle:
+                deleted = conn.execute(
+                    "DELETE FROM agent_sessions WHERE handle=? AND session_id=? AND project=?",
+                    (handle, session.session_id, session.project),
+                )
+                if not deleted.rowcount:
+                    raise ValueError("Unknown or closed session handle")
             execute_with_retry(
                 conn,
                 """
-                INSERT OR REPLACE INTO sessions
+                INSERT INTO sessions
                 (session_id, project, summary, key_decisions, tools_used,
                  errors_encountered, started_at, ended_at, input_tokens,
                  output_tokens, memory_ids)

@@ -7,6 +7,57 @@ from sqlite3 import Connection
 
 logger = logging.getLogger(__name__)
 
+DECISIONS_SCHEMA = """CREATE TABLE IF NOT EXISTS decisions (
+    id              TEXT PRIMARY KEY,
+    tool_used       TEXT DEFAULT '',
+    alternatives    TEXT DEFAULT '[]',
+    reasoning       TEXT DEFAULT '',
+    context         TEXT DEFAULT '',
+    project         TEXT DEFAULT '',
+    outcome         TEXT DEFAULT '',
+    outcome_success INTEGER,
+    timestamp       TEXT NOT NULL,
+    session_id      TEXT DEFAULT '',
+    tags            TEXT DEFAULT '[]'
+);"""
+
+SYNC_TABLES = {"memories": "id", "decisions": "id", "cognitive_units": "unit_id"}
+
+
+def _sync_schema() -> list[str]:
+    # One row per object, including deleted IDs. Sequence numbers are local
+    # delivery positions. Revision and origin travel with the object across peers.
+    statements = [
+        DECISIONS_SCHEMA,
+        "CREATE TABLE sync_identity (id TEXT PRIMARY KEY)",
+        "INSERT INTO sync_identity VALUES (lower(hex(randomblob(16))))",
+        "CREATE TABLE sync_received (peer TEXT PRIMARY KEY, position INTEGER NOT NULL)",
+        """CREATE TABLE sync_changes (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, ref TEXT, project TEXT,
+            revision INTEGER NOT NULL DEFAULT 1, origin TEXT NOT NULL,
+            deleted INTEGER NOT NULL DEFAULT 0, UNIQUE(kind, ref))""",
+    ]
+    for table, key in SYNC_TABLES.items():
+        statements.append(f"""INSERT INTO sync_changes(kind, ref, project, origin)
+            SELECT '{table}', {key}, project, (SELECT id FROM sync_identity) FROM {table}""")
+        for event in ("INSERT", "UPDATE", "DELETE"):
+            source = "old" if event == "DELETE" else "new"
+            operation = event
+            if table == "memories" and event == "UPDATE":
+                # A recall changes local usage counters, not the shared fact.
+                operation += " OF content, context, tags, valid_from, valid_to, superseded_by, prior_score, trust, origin, type, scope"
+            statements.append(f"""CREATE TRIGGER sync_{table}_{event} AFTER {operation} ON {table}
+                BEGIN
+                    INSERT INTO sync_changes(kind, ref, project, origin, deleted)
+                    VALUES ('{table}', {source}.{key}, {source}.project,
+                            (SELECT id FROM sync_identity), {int(event == 'DELETE')})
+                    ON CONFLICT(kind, ref) DO UPDATE SET seq=excluded.seq,
+                        revision=revision+1, origin=excluded.origin,
+                        project=excluded.project, deleted=excluded.deleted;
+                END""")
+    return statements
+
+
 # Each migration is a (version, description, statements) tuple.
 # Statements run in a savepoint; "already exists" errors are tolerated.
 
@@ -394,6 +445,7 @@ MIGRATIONS: list[tuple[int, str, list[str]]] = [
         """CREATE TABLE maintenance_tasks (
             id TEXT PRIMARY KEY, state TEXT, created TEXT, updated TEXT, result TEXT)""",
     ]),
+    (25, "track changes and peer delivery positions", _sync_schema()),
 ]
 
 

@@ -4,10 +4,11 @@ from __future__ import annotations
 import logging
 import threading
 from pathlib import Path
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from .models import MemoryEntry, MemoryScope, MemoryType, SessionSnapshot
+from .review import Approval
 from .store import MemoryStore
 from .extractor import MemoryExtractor, ExtractionResult
 from .retriever import MemoryRetriever
@@ -72,10 +73,13 @@ class CognexEngine:
 
     def start_session(self, session_id: str, project: str = "") -> list[MemoryEntry]:
         with self._sessions_lock:
+            started_at = datetime.now(timezone.utc).isoformat()
+            handle = self.store.reserve_session(session_id, project, started_at)
             self._sessions[session_id] = {
+                "handle": handle,
                 "session_id": session_id,
                 "project": project,
-                "started_at": datetime.now(timezone.utc).isoformat(),
+                "started_at": started_at,
                 "active": True
             }
         self._current_project = project
@@ -113,7 +117,8 @@ class CognexEngine:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
         )
-        self.store.save_session(session)
+        if current_session_id:
+            self.store.save_session(session, handle=active["handle"])
 
         if current_session_id and session.project:
             from .arcs import SessionArcManager
@@ -125,7 +130,7 @@ class CognexEngine:
         if current_session_id:
             with self._sessions_lock:
                 if current_session_id in self._sessions:
-                    self._sessions[current_session_id]["active"] = False
+                    del self._sessions[current_session_id]
         return session
 
 
@@ -161,6 +166,7 @@ class CognexEngine:
         valid_to: str = "",
         origin: str = "local",
         trust: float = 0.5,
+        approval: Approval | None = None,
     ) -> MemoryEntry:
         entry = MemoryEntry(
             type=memory_type,
@@ -174,7 +180,7 @@ class CognexEngine:
             project=project or self.active_project,
             tags=tags,
         )
-        return self.store.save(entry, supersedes=supersedes)
+        return self.store.save(entry, supersedes=supersedes, approval=approval)
 
     def get_context(
         self, query: str = "", project: str = "", limit: int = 10
@@ -196,10 +202,10 @@ class CognexEngine:
         )
 
 
-    def decay_memories(self, factor: float = 0.95) -> int:
+    def decay_memories(self, factor: float = 0.95, project: str = "") -> int:
         from .feedback import OutcomeFeedback
-        modifiers = OutcomeFeedback.compute_uniqueness_modifiers(self.store)
-        return self.store.decay_all(factor, modifiers=modifiers)
+        modifiers = OutcomeFeedback.compute_uniqueness_modifiers(self.store, project)
+        return self.store.decay_all(factor, modifiers=modifiers, project=project)
 
     def report(self) -> CognexReport:
         with self.store._connect() as conn:

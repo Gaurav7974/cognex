@@ -36,27 +36,37 @@ class IntegrityStore:
         records: list[dict[str, Any]] = []
         refs = set(ref_ids or [])
         with self._pool.get_connection() as conn:
-            specs = [('memories', 'id', 'project'), ('cognitive_units', 'unit_id', 'project'), ('decisions', 'id', 'project'), ('provenance_edges', 'edge_id', None)]
-            for table, id_col, project_col in specs:
-                try:
-                    if project_col:
-                        rows = conn.execute(f'SELECT * FROM {table} WHERE {project_col} = ?', (project,)).fetchall()
-                    else:
-                        rows = conn.execute(f'SELECT * FROM {table}').fetchall()
-                except Exception:
-                    continue
+            conn.execute("BEGIN")
+            specs = (("memories", "id"), ("cognitive_units", "unit_id"),
+                     ("decisions", "id"), ("provenance_edges", "edge_id"))
+            for table, id_col in specs:
+                if table == "provenance_edges":
+                    rows = conn.execute("""
+                        SELECT e.* FROM provenance_edges e
+                        JOIN provenance_nodes a ON e.from_node = a.node_id
+                        JOIN provenance_nodes b ON e.to_node = b.node_id
+                        WHERE a.project = ? AND b.project = ?""", (project, project))
+                else:
+                    rows = conn.execute(f"SELECT * FROM {table} WHERE project = ?", (project,))
                 for row in rows:
                     record = dict(row)
+                    if table == "memories":
+                        for key in ("access_count", "last_accessed", "relevance_score"):
+                            record.pop(key, None)
                     ref = str(record.get(id_col, ''))
                     if refs and ref not in refs:
                         continue
                     records.append({'table': table, 'id': ref, 'row': record})
+            conn.commit()
         return records
+
+    @staticmethod
+    def _digest(project, records):
+        return merkle_root([leaf_hash({"project": project}), *(leaf_hash(r) for r in records)])
 
     def compute_root(self, project: str) -> dict[str, Any]:
         records = self.project_records(project)
-        leaves = [leaf_hash(r) for r in records]
-        root = merkle_root(leaves)
+        root = self._digest(project, records)
         private_key, public_key = get_or_create_keys()
         signature = sign_bundle(root, private_key).hex()
         fingerprint = get_key_fingerprint(public_key)
@@ -72,8 +82,25 @@ class IntegrityStore:
         return dict(row) if row else None
 
     def verify(self, project: str, ref_ids: list[str] | None=None) -> dict[str, Any]:
-        snapshot = self.compute_root(project)
-        _, public_key = get_or_create_keys()
-        sig_ok = verify_signature(snapshot['root_hash'], bytes.fromhex(snapshot['signature']), public_key)
-        records = self.project_records(project, ref_ids)
-        return {'project': project, 'root_hash': snapshot['root_hash'], 'record_count': snapshot['record_count'], 'signature_valid': sig_ok, 'verified': sig_ok and (not ref_ids or len(records) == len(set(ref_ids))), 'records': [{'ref': f"{r['table']}:{r['id']}", 'leaf_hash': leaf_hash(r)} for r in records[:100]]}
+        snapshot = self.latest_root(project)
+        records = self.project_records(project)
+        current = self._digest(project, records)
+        valid = False
+        if snapshot:
+            _, public_key = get_or_create_keys()
+            try:
+                valid = verify_signature(snapshot["root_hash"], bytes.fromhex(snapshot["signature"]), public_key)
+            except (TypeError, ValueError):
+                valid = False
+        refs = set(ref_ids or [])
+        selected = [r for r in records if not refs or r["id"] in refs]
+        missing = refs.difference(r["id"] for r in selected)
+        baseline = snapshot["root_hash"] if snapshot else None
+        return {
+            "project": project, "root_hash": current, "baseline": baseline,
+            "changed": current != baseline if snapshot else None,
+            "record_count": len(records), "signature_valid": valid,
+            "verified": valid and current == baseline and not missing,
+            "records": [{"ref": f"{r['table']}:{r['id']}", "leaf_hash": leaf_hash(r)}
+                        for r in selected[:100]],
+        }

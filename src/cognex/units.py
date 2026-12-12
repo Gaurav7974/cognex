@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ._pool import ConnectionPool
+from .review import Approval
 from .models import StateUnit
 
 
@@ -93,37 +94,43 @@ class StateUnitStore:
             except Exception:
                 pass
 
-    def save(self, unit: StateUnit) -> StateUnit:
-        with self._connect() as conn:
-            conn.execute(
-                """INSERT OR REPLACE INTO cognitive_units
-                (unit_id, unit_type, content, rationale, scope, confidence,
-                 tags, created_at, session_id, project, override_count, last_verified,
-                 epistemic_status, verification_condition, depends_on, staleness_deadline)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    unit.unit_id,
-                    unit.unit_type,
-                    unit.content,
-                    unit.rationale,
-                    unit.scope,
-                    unit.confidence,
-                    json.dumps(list(unit.tags)),
-                    unit.created_at.isoformat(),
-                    unit.session_id,
-                    unit.project,
-                    unit.override_count,
-                    unit.last_verified.isoformat() if unit.last_verified else None,
-                    unit.epistemic_status,
-                    unit.verification_condition,
-                    json.dumps(list(unit.depends_on)),
-                    unit.staleness_deadline.isoformat()
-                    if unit.staleness_deadline
-                    else None,
-                ),
-            )
+    def save(self, unit: StateUnit, approval: Approval | None = None) -> StateUnit:
+        with self._connect() as conn, conn:
+            if approval:
+                approval.consume(conn)
+            self._write(conn, unit)
             conn.commit()
         return unit
+
+    @staticmethod
+    def _write(conn, unit: StateUnit) -> None:
+        conn.execute(
+            """INSERT OR REPLACE INTO cognitive_units
+            (unit_id, unit_type, content, rationale, scope, confidence,
+             tags, created_at, session_id, project, override_count, last_verified,
+             epistemic_status, verification_condition, depends_on, staleness_deadline)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                unit.unit_id,
+                unit.unit_type,
+                unit.content,
+                unit.rationale,
+                unit.scope,
+                unit.confidence,
+                json.dumps(list(unit.tags)),
+                unit.created_at.isoformat(),
+                unit.session_id,
+                unit.project,
+                unit.override_count,
+                unit.last_verified.isoformat() if unit.last_verified else None,
+                unit.epistemic_status,
+                unit.verification_condition,
+                json.dumps(list(unit.depends_on)),
+                unit.staleness_deadline.isoformat()
+                if unit.staleness_deadline
+                else None,
+            ),
+        )
 
     def get(self, unit_id: str) -> StateUnit | None:
         with self._connect() as conn:

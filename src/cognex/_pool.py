@@ -15,14 +15,12 @@ class ConnectionPool:
         self.db_path = db_path
         self.pool_size = pool_size
         self._local = threading.local()
-        self._lock = threading.Lock()
+        if pool_size < 1:
+            raise ValueError("pool_size must be positive")
+        self._condition = threading.Condition()
         self._connections: list[sqlite3.Connection] = []
-        self._init_pool()
-
-
-    def _init_pool(self) -> None:
-        for _ in range(self.pool_size):
-            self._connections.append(self._create_connection())
+        self._active = 0
+        self._closed = False
 
     def _create_connection(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
@@ -43,33 +41,40 @@ class ConnectionPool:
 
     @contextmanager
     def get_connection(self) -> Generator[sqlite3.Connection, None, None]:
-        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
-        if conn is None:
-            with self._lock:
-                conn = (
-                    self._connections.pop(0)
-                    if self._connections
-                    else self._create_connection()
-                )
-            self._local.conn = conn
-        yield conn
-        # Connection intentionally stays in _local for reuse.
+        # Nested store calls must share the outer transaction, even at size one.
+        if hasattr(self._local, "conn"):
+            yield self._local.conn
+            return
+        with self._condition:
+            self._condition.wait_for(lambda: self._closed or self._active < self.pool_size)
+            if self._closed:
+                raise RuntimeError("Connection pool is closed")
+            conn = self._connections.pop() if self._connections else self._create_connection()
+            self._active += 1
+        self._local.conn = conn
+        try:
+            yield conn
+        finally:
+            del self._local.conn
+            with self._condition:
+                self._active -= 1
+                try:
+                    if self._closed:
+                        conn.close()
+                    else:
+                        if conn.in_transaction:
+                            conn.rollback()
+                        self._connections.append(conn)
+                finally:
+                    self._condition.notify_all()
 
     def close_all(self) -> None:
-        with self._lock:
-            for conn in self._connections:
-                try:
-                    conn.close()
-                except Exception:
-                    pass
-            self._connections.clear()
-
-        if hasattr(self._local, "conn") and self._local.conn is not None:
-            try:
-                self._local.conn.close()
-            except Exception:
-                pass
-            self._local.conn = None
+        # In-flight leases close on return. Never close an executing SQLite handle.
+        with self._condition:
+            self._closed = True
+            self._condition.notify_all()
+            while self._connections:
+                self._connections.pop().close()
 
 
 def execute_with_retry(
