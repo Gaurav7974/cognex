@@ -62,7 +62,7 @@ async def benchmark(scale: int, database: Path, *, grouped: bool = False) -> dic
                 },
             )
             latencies.append((perf_counter() - start) * 1000)
-            if result.isError:
+            if result.model_dump(by_alias=True).get("isError"):
                 raise RuntimeError(result.content)
             sizes.append(len(result.model_dump_json(exclude_none=True).encode()))
             hits = json.loads(result.content[0].text)["memories"]

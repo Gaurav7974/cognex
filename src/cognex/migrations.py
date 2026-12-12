@@ -365,6 +365,35 @@ MIGRATIONS: list[tuple[int, str, list[str]]] = [
         "ALTER TABLE memories ADD COLUMN superseded_by TEXT",
         "CREATE INDEX IF NOT EXISTS idx_mem_current ON memories(project, content_hash) WHERE superseded_by IS NULL",
     ]),
+    (23, "preserve effective time, provenance and local review state", [
+        "ALTER TABLE memories ADD COLUMN valid_from TEXT",
+        "ALTER TABLE memories ADD COLUMN valid_to TEXT",
+        "ALTER TABLE memories ADD COLUMN recorded_at TEXT",
+        "ALTER TABLE memories ADD COLUMN original_end TEXT",
+        "ALTER TABLE memories ADD COLUMN origin TEXT NOT NULL DEFAULT 'legacy'",
+        "ALTER TABLE memories ADD COLUMN trust REAL NOT NULL DEFAULT 0.5",
+        "ALTER TABLE memories ADD COLUMN prior_score REAL",
+        """UPDATE memories SET valid_from = created_at, recorded_at = created_at,
+           valid_to = (SELECT n.created_at FROM memories n WHERE n.id = memories.superseded_by)""",
+        """CREATE TABLE pending_writes (
+            id TEXT PRIMARY KEY, project TEXT NOT NULL, payload TEXT NOT NULL,
+            reason TEXT NOT NULL, recorded_at TEXT NOT NULL)""",
+        """CREATE TABLE memory_stats (
+            project TEXT PRIMARY KEY, calls INTEGER, full_bytes INTEGER, returned_bytes INTEGER)""",
+        """CREATE TABLE memory_digests (
+            project TEXT PRIMARY KEY, generated_at TEXT, sessions INTEGER, sources TEXT)""",
+        """CREATE TABLE hook_events (
+            project TEXT, session TEXT, host TEXT, event TEXT, tool TEXT, recorded_at TEXT)""",
+        """CREATE TABLE hook_snapshots (
+            project TEXT, session TEXT, host TEXT, ids TEXT,
+            PRIMARY KEY(project, session, host))""",
+    ]),
+    (24, "explicit session handles and maintenance results", [
+        """CREATE TABLE agent_sessions (
+            handle TEXT PRIMARY KEY, session_id TEXT UNIQUE, project TEXT, started_at TEXT)""",
+        """CREATE TABLE maintenance_tasks (
+            id TEXT PRIMARY KEY, state TEXT, created TEXT, updated TEXT, result TEXT)""",
+    ]),
 ]
 
 

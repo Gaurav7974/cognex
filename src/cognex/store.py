@@ -9,6 +9,7 @@ import re
 import sqlite3
 import struct
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,37 @@ from .models import MemoryEntry, MemoryScope, MemoryType, SessionSnapshot
 
 logger = logging.getLogger(__name__)
 
-_DECAY_PAGE_SIZE = 1_000
+
+
+_FILLER = frozenset(
+    "a an and are as at be by can do does did for from how i in is it of on or our should "
+    "the this to was were what when where which who why with would you".split()
+)
+
+
+def _terms(query: str) -> list[str]:
+    words = list(dict.fromkeys(re.findall(r"[^\W_]+(?:[./_-][^\W_]+)*", query.casefold())))
+    return [w for w in words if w not in _FILLER] or words
+
+
+def timestamp(value: str) -> str:
+    if value.endswith("Z"):
+        value = value[:-1] + "+00:00"
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
+def dated(memory: MemoryEntry) -> MemoryEntry:
+    recorded = timestamp(memory.created_at.isoformat())
+    start = timestamp(memory.valid_from) if memory.valid_from else recorded
+    end = timestamp(memory.valid_to) if memory.valid_to else ""
+    if not 0 <= memory.trust <= 1:
+        raise ValueError("Trust must be between zero and one")
+    if end and end <= start:
+        raise ValueError("valid_to must be later than valid_from")
+    return replace(memory, valid_from=start, valid_to=end, recorded_at=recorded)
 
 
 class MemoryStore:
@@ -250,19 +281,24 @@ class MemoryStore:
             return False
 
     def save(self, memory: MemoryEntry, session_id: str = "", supersedes: str = "") -> MemoryEntry:
+        explicit_start = bool(memory.valid_from)
+        memory = dated(memory)
         content_hash = hashlib.sha256(memory.content.encode()).hexdigest()[:16]
 
         with self._connect() as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             existing = execute_with_retry(
                 conn,
-                "SELECT id FROM memories WHERE content_hash = ? AND project = ? AND superseded_by IS NULL LIMIT 1",
-                (content_hash, memory.project),
+                "SELECT * FROM memories WHERE content_hash = ? AND project = ? "
+                "AND superseded_by IS NULL AND type = ? AND scope = ? "
+                "AND (? = 0 OR valid_from = ?) AND COALESCE(valid_to, '') = ? LIMIT 1",
+                (content_hash, memory.project, memory.type.value, memory.scope.value,
+                 explicit_start, memory.valid_from, memory.valid_to),
             ).fetchone()
 
             if supersedes:
                 previous = conn.execute(
-                    "SELECT superseded_by FROM memories WHERE id = ? AND project = ?",
+                    "SELECT superseded_by, valid_from, valid_to, created_at FROM memories WHERE id = ? AND project = ?",
                     (supersedes, memory.project),
                 ).fetchone()
                 if not previous:
@@ -270,17 +306,23 @@ class MemoryStore:
                 replacement = existing["id"] if existing else memory.id
                 if previous["superseded_by"] and previous["superseded_by"] != replacement:
                     raise ValueError("Memory already corrected. Recall the current version first.")
+                if previous["superseded_by"] == replacement:
+                    return self._row_to_memory(existing)
                 if replacement != supersedes:
+                    if existing:
+                        raise ValueError("Replacement already exists independently")
+                    if memory.valid_from < timestamp(previous["valid_from"] or previous["created_at"]):
+                        raise ValueError("Correction predates its source")
+                    if memory.valid_from > memory.recorded_at:
+                        raise ValueError("A correction cannot take effect in the future")
+                    end = min(previous["valid_to"] or memory.valid_from, memory.valid_from)
                     conn.execute(
-                        "UPDATE memories SET superseded_by = ? WHERE id = ?",
-                        (replacement, supersedes),
+                        "UPDATE memories SET superseded_by = ?, original_end = valid_to, valid_to = ? WHERE id = ?",
+                        (replacement, end, supersedes),
                     )
 
             if existing:
-                row = conn.execute(
-                    "SELECT * FROM memories WHERE id = ?", (existing[0],)
-                ).fetchone()
-                return self._row_to_memory(row)
+                return self._row_to_memory(existing)
 
             execute_with_retry(
                 conn,
@@ -288,8 +330,8 @@ class MemoryStore:
                 INSERT INTO memories
                 (id, type, scope, content, context, relevance_score,
                  created_at, last_accessed, access_count, project, tags,
-                 content_hash, gist)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 content_hash, gist, valid_from, valid_to, recorded_at, origin, trust)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     memory.id,
@@ -305,6 +347,8 @@ class MemoryStore:
                     json.dumps(list(memory.tags)),
                     content_hash,
                     self._make_gist(memory.content),
+                    memory.valid_from, memory.valid_to or None, memory.recorded_at,
+                    memory.origin, memory.trust,
                 ),
             )
             self._save_tags(conn, memory.id, memory.tags)
@@ -327,22 +371,28 @@ class MemoryStore:
             # Load existing hashes for the relevant projects in one query.
             projects = list({m.project for m in memories})
             placeholders = ",".join("?" * len(projects))
-            existing_hashes: set[tuple[str, str]] = set()
-            if projects:
-                rows = conn.execute(
-                    f"SELECT project, content_hash FROM memories WHERE superseded_by IS NULL AND project IN ({placeholders})",
-                    projects,
-                ).fetchall()
-                existing_hashes = {(r[0], r[1]) for r in rows}
+            rows = conn.execute(
+                "SELECT project, content_hash, type, scope, valid_from, valid_to FROM memories "
+                f"WHERE superseded_by IS NULL AND project IN ({placeholders})",
+                projects,
+            )
+            seen = set()
+            for row in rows:
+                seen.add((*row[:4], row[4], row[5]))
+                seen.add((*row[:4], "", row[5]))
 
             to_insert: list[tuple] = []
             tag_rows: list[tuple[str, str]] = []
 
             for m in memories:
+                start = m.valid_from
+                m = dated(m)
                 content_hash = hashlib.sha256(m.content.encode()).hexdigest()[:16]
-                if (m.project, content_hash) in existing_hashes:
+                key = (m.project, content_hash, m.type.value, m.scope.value)
+                if (*key, m.valid_from if start else "", m.valid_to or None) in seen:
                     continue
-                existing_hashes.add((m.project, content_hash))
+                seen.add((*key, "", m.valid_to or None))
+                seen.add((*key, m.valid_from, m.valid_to or None))
                 to_insert.append((
                     m.id,
                     m.type.value,
@@ -357,6 +407,7 @@ class MemoryStore:
                     json.dumps(list(m.tags)),
                     content_hash,
                     self._make_gist(m.content),
+                    m.valid_from, m.valid_to or None, m.recorded_at, m.origin, m.trust,
                 ))
                 for tag in m.tags:
                     tag_rows.append((m.id, tag))
@@ -367,8 +418,8 @@ class MemoryStore:
                     INSERT INTO memories
                     (id, type, scope, content, context, relevance_score,
                      created_at, last_accessed, access_count, project, tags,
-                     content_hash, gist)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     content_hash, gist, valid_from, valid_to, recorded_at, origin, trust)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     to_insert,
                 )
@@ -398,6 +449,32 @@ class MemoryStore:
                 sql += " AND project = ?"
             row = conn.execute(sql, (memory_id, project) if project else (memory_id,)).fetchone()
             return self._row_to_memory(row) if row else None
+
+    def resolve(self, memory_id: str, project: str) -> tuple[MemoryEntry | None, list[str]]:
+        if not project:
+            raise ValueError("Resolving corrections requires a project")
+        chain = []
+        with self._connect() as conn, conn:
+            conn.execute("BEGIN")
+            while memory_id and len(chain) < 128 and memory_id not in chain:
+                row = conn.execute(
+                    "SELECT * FROM memories WHERE id = ? AND project = ?", (memory_id, project)
+                ).fetchone()
+                if not row:
+                    if not chain:
+                        return None, []
+                    break
+                chain.append(memory_id)
+                memory_id = row["superseded_by"]
+                if not memory_id:
+                    entry = self._row_to_memory(row)
+                    now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+                    if row["prior_score"] is not None or entry.valid_from > now or (
+                        entry.valid_to and entry.valid_to <= now
+                    ):
+                        return None, []
+                    return entry, chain
+        raise ValueError("Broken, cyclic or excessively long correction history")
 
     def get(self, memory_id: str, session_id: str = "") -> MemoryEntry | None:
         with self._connect() as conn:
@@ -514,25 +591,102 @@ class MemoryStore:
         min_relevance: float = 0.0,
         boost_project: str = "",
         recency_days: int = 0,
+        valid_at: str = "",
+        known_at: str = "",
     ) -> list[MemoryEntry]:
+        at = timestamp(valid_at) if valid_at else datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        params = {"at": at, "limit": limit, "minimum": min_relevance}
+        where = ["m.relevance_score >= :minimum", "m.prior_score IS NULL",
+                 "COALESCE(m.valid_from, m.created_at) <= :at"]
+        if known_at:
+            params["known"] = timestamp(known_at)
+            where.extend([
+                "COALESCE(m.recorded_at, m.created_at) <= :known",
+                """(m.valid_to > :at OR (m.valid_to IS NULL AND m.superseded_by IS NULL)
+                    OR EXISTS (SELECT 1 FROM memories n WHERE n.id = m.superseded_by
+                    AND n.project = m.project AND n.recorded_at > :known
+                    AND (m.original_end IS NULL OR m.original_end > :at)))""",
+            ])
+        else:
+            where.append("(m.valid_to > :at OR (m.valid_to IS NULL AND m.superseded_by IS NULL))")
+        for column, value in (("project", project), ("type", memory_type), ("scope", scope)):
+            if value:
+                where.append(f"m.{column} = :{column}")
+                params[column] = value if isinstance(value, str) else value.value
+        order = []
+        if boost_project:
+            params["boost"] = boost_project
+            order.append("(m.project = :boost) DESC")
+        if recency_days:
+            params["days"] = recency_days
+            order.append("(julianday('now') - julianday(m.created_at) <= :days) DESC")
+
         with self._connect() as conn:
-            if query and self._fts5_available(conn):
+            if tags:
+                indexed = self._tags_table_available(conn)
+                for i, tag in enumerate(tags):
+                    params[f"tag{i}"] = tag if indexed else json.dumps(tag)
+                    where.append(
+                        f"EXISTS (SELECT 1 FROM memory_tags WHERE memory_id=m.id AND tag=:tag{i})"
+                        if indexed else f"INSTR(m.tags, :tag{i}) > 0"
+                    )
+            def entries(rows):
+                hits = []
+                for row in rows:
+                    entry = self._row_to_memory(row)
+                    if known_at and entry.superseded_by:
+                        successor = conn.execute(
+                            "SELECT recorded_at FROM memories WHERE id = ? AND project = ?",
+                            (entry.superseded_by, entry.project),
+                        ).fetchone()
+                        if successor and successor[0] > params["known"]:
+                            entry = replace(entry, superseded_by="", valid_to=row["original_end"] or "")
+                    hits.append(entry)
+                return hits
+
+            terms = _terms(query)
+            if query and not terms:
+                return []
+            if terms and self._fts5_available(conn):
+                sources = ["""SELECT m.rowid AS mid, -bm25(memories_fts) AS score
+                              FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid
+                              WHERE memories_fts MATCH :match"""]
                 if self._chunks_fts5_available(conn):
-                    try:
-                        return self._search_chunks_fts5(
-                            conn, query, memory_type, project, scope, tags,
-                            limit, min_relevance, boost_project, recency_days,
-                        )
-                    except sqlite3.OperationalError:
-                        pass
-                return self._search_fts5(
-                    conn, query, memory_type, project, scope, tags,
-                    limit, min_relevance, boost_project, recency_days,
-                )
-            return self._search_like(
-                conn, query, memory_type, project, scope, tags,
-                limit, min_relevance, boost_project, recency_days,
-            )
+                    sources.append("""SELECT m.rowid AS mid, -bm25(memory_chunks_fts) AS score
+                        FROM memory_chunks_fts JOIN memory_chunks c ON c.rowid = memory_chunks_fts.rowid
+                        JOIN memories m ON m.id = c.memory_id WHERE memory_chunks_fts MATCH :match""")
+                constraints = " AND ".join(where)
+                matches = " UNION ALL ".join(f"{source} AND {constraints}" for source in sources)
+                # Materialize BM25 before aggregating passages by parent row.
+                sql = f"""WITH hits AS MATERIALIZED ({matches})
+                          SELECT m.*, MAX(h.score) AS lexical FROM hits h
+                          JOIN memories m ON m.rowid = h.mid
+                          GROUP BY m.rowid ORDER BY {', '.join(order + ['lexical DESC', 'm.rowid'])}
+                          LIMIT :limit"""
+                phrases = [w for w in terms if not w.isalnum()]
+                words = " OR ".join(f'"{w}"' + ("*" if w.isalpha() and len(w) >= 4 else "")
+                                    for w in terms)
+                if project and len(query.split()) > 1:
+                    # The project already constrains candidates. Keep the original prefix ranking.
+                    words = " OR ".join(f'"{word}"*' for word in re.findall(r"\w+", query))
+                elif phrases:
+                    anchor = " OR ".join(f'"{w}"' for w in phrases)
+                    params["match"] = f"({anchor}) AND ({words})"
+                    rows = conn.execute(sql, params).fetchall()
+                    if rows:
+                        return entries(rows)
+                params["match"] = words
+            else:
+                if terms:
+                    tests = []
+                    for i, word in enumerate(terms):
+                        tests.append(f"INSTR(lower(m.content || ' ' || m.context), :word{i}) > 0")
+                        params[f"word{i}"] = word.lower()
+                    where.append("(" + " OR ".join(tests) + ")")
+                order.extend(["m.relevance_score DESC", "m.created_at DESC"])
+                sql = f"""SELECT m.* FROM memories m WHERE {' AND '.join(where)}
+                          ORDER BY {', '.join(order)} LIMIT :limit"""
+            return entries(conn.execute(sql, params))
 
     def get_search_type(self, query: str = "") -> str:
         if not query:
@@ -541,273 +695,6 @@ class MemoryStore:
             if not self._fts5_available(conn):
                 return "like_fallback"
             return "fts5_chunks" if self._chunks_fts5_available(conn) else "fts5_bm25"
-
-    def _build_tag_condition(
-        self,
-        conn: sqlite3.Connection,
-        tags: tuple[str, ...],
-        params: list,
-    ) -> str:
-        if not tags:
-            return ""
-
-        if self._tags_table_available(conn):
-            conditions = []
-            for tag in tags:
-                conditions.append(
-                    "EXISTS (SELECT 1 FROM memory_tags mt "
-                    "WHERE mt.memory_id = m.id AND mt.tag = ?)"
-                )
-                params.append(tag)
-            return " AND ".join(conditions)
-        else:
-            conditions = []
-            for tag in tags:
-                conditions.append("m.tags LIKE ? COLLATE NOCASE")
-                params.append(f'%"{tag}"%')
-            return " AND ".join(conditions)
-
-    def _escape_fts5_query(self, query: str) -> str:
-        words = re.findall(r"\w+", query)
-        return " OR ".join(f'"{word}"*' for word in words) or '""'
-
-
-    def _search_chunks_fts5(
-        self,
-        conn: sqlite3.Connection,
-        query: str,
-        memory_type: MemoryType | None,
-        project: str,
-        scope: MemoryScope | None,
-        tags: tuple[str, ...],
-        limit: int,
-        min_relevance: float,
-        boost_project: str,
-        recency_days: int,
-    ) -> list[MemoryEntry]:
-        conditions: list[str] = ["m.superseded_by IS NULL"]
-        params: list = []
-
-        if memory_type:
-            conditions.append("m.type = ?")
-            params.append(memory_type.value)
-        if project:
-            conditions.append("m.project = ?")
-            params.append(project)
-        if scope:
-            conditions.append("m.scope = ?")
-            params.append(scope.value)
-        if min_relevance > 0:
-            conditions.append("m.relevance_score >= ?")
-            params.append(min_relevance)
-        if tags:
-            tag_cond = self._build_tag_condition(conn, tags, params)
-            if tag_cond:
-                conditions.append(tag_cond)
-
-        where = " AND ".join(conditions) if conditions else "1=1"
-
-        project_boost = ""
-        project_boost_params: list = []
-        if boost_project:
-            project_boost = (
-                "CASE WHEN m.project = ? THEN 1 ELSE 0 END AS proj_match,"
-            )
-            project_boost_params = [boost_project]
-
-        recency_boost = ""
-        recency_boost_params: list = []
-        if recency_days > 0:
-            recency_boost = (
-                "CASE WHEN julianday('now') - julianday(m.created_at) <= ? "
-                "THEN 1 ELSE 0 END AS is_recent,"
-            )
-            recency_boost_params = [recency_days]
-
-        order_by_extra = ""
-        if boost_project and recency_days > 0:
-            order_by_extra = "proj_match DESC, is_recent DESC,"
-        elif boost_project:
-            order_by_extra = "proj_match DESC,"
-        elif recency_days > 0:
-            order_by_extra = "is_recent DESC,"
-
-        fts_query = self._escape_fts5_query(query)
-
-        # Unified search: hit the full-content index AND the chunk index,
-        # dedup by parent memory id keeping the best score.  Short (un-
-        # chunked) memories live only in memories_fts; long memories live
-        # in both.
-        sql = f"""
-            SELECT m.*,
-                   MAX(s.score) AS search_score,
-                   {project_boost}
-                   {recency_boost}
-                   0 AS _dummy
-            FROM (
-                SELECT m.id AS mid, -bm25(memories_fts) AS score
-                FROM   memories_fts
-                JOIN   memories m ON memories_fts.rowid = m.rowid
-                WHERE  memories_fts MATCH ? AND {where}
-                UNION ALL
-                SELECT c.memory_id AS mid, -bm25(memory_chunks_fts) AS score
-                FROM   memory_chunks_fts
-                JOIN   memory_chunks c ON memory_chunks_fts.rowid = c.rowid
-                JOIN   memories m ON c.memory_id = m.id
-                WHERE  memory_chunks_fts MATCH ? AND {where}
-            ) s
-            JOIN   memories m ON m.id = s.mid
-            GROUP BY m.id
-            ORDER BY {order_by_extra} search_score DESC
-            LIMIT  ?
-        """
-        all_params = (
-            project_boost_params + recency_boost_params
-            + [fts_query] + params + [fts_query] + params
-            + [limit]
-        )
-        rows = conn.execute(sql, all_params).fetchall()
-        return [self._row_to_memory(r) for r in rows]
-
-    def _search_fts5(
-        self,
-        conn: sqlite3.Connection,
-        query: str,
-        memory_type: MemoryType | None,
-        project: str,
-        scope: MemoryScope | None,
-        tags: tuple[str, ...],
-        limit: int,
-        min_relevance: float,
-        boost_project: str,
-        recency_days: int,
-    ) -> list[MemoryEntry]:
-        try:
-            conditions: list[str] = ["m.superseded_by IS NULL"]
-            params: list = []
-
-            if memory_type:
-                conditions.append("m.type = ?")
-                params.append(memory_type.value)
-            if project:
-                conditions.append("m.project = ?")
-                params.append(project)
-            if scope:
-                conditions.append("m.scope = ?")
-                params.append(scope.value)
-            if min_relevance > 0:
-                conditions.append("m.relevance_score >= ?")
-                params.append(min_relevance)
-            if tags:
-                tag_cond = self._build_tag_condition(conn, tags, params)
-                if tag_cond:
-                    conditions.append(tag_cond)
-
-            where = " AND ".join(conditions) if conditions else "1=1"
-
-            project_boost = ""
-            project_boost_params: list = []
-            if boost_project:
-                project_boost = (
-                    "CASE WHEN m.project = ? THEN 1 ELSE 0 END AS proj_match,"
-                )
-                project_boost_params = [boost_project]
-
-            recency_boost = ""
-            recency_boost_params: list = []
-            if recency_days > 0:
-                recency_boost = (
-                    "CASE WHEN julianday('now') - julianday(m.created_at) <= ? "
-                    "THEN 1 ELSE 0 END AS is_recent,"
-                )
-                recency_boost_params = [recency_days]
-
-            order_by_extra = ""
-            if boost_project and recency_days > 0:
-                order_by_extra = "proj_match DESC, is_recent DESC,"
-            elif boost_project:
-                order_by_extra = "proj_match DESC,"
-            elif recency_days > 0:
-                order_by_extra = "is_recent DESC,"
-
-            fts_query = self._escape_fts5_query(query)
-
-            sql = f"""
-                SELECT m.*,
-                       -bm25(memories_fts) AS search_score,
-                       {project_boost}
-                       {recency_boost}
-                       0 AS _dummy
-                FROM   memories_fts
-                JOIN   memories m ON memories_fts.rowid = m.rowid
-                WHERE  memories_fts MATCH ? AND {where}
-                ORDER BY {order_by_extra} search_score DESC
-                LIMIT  ?
-            """
-            all_params = (
-                project_boost_params + recency_boost_params
-                + [fts_query]
-                + params
-                + [limit]
-            )
-            rows = conn.execute(sql, all_params).fetchall()
-            return [self._row_to_memory(r) for r in rows]
-
-        except sqlite3.OperationalError:
-            return self._search_like(
-                conn, query, memory_type, project, scope, tags,
-                limit, min_relevance, boost_project, recency_days,
-            )
-
-    def _search_like(
-        self,
-        conn: sqlite3.Connection,
-        query: str,
-        memory_type: MemoryType | None,
-        project: str,
-        scope: MemoryScope | None,
-        tags: tuple[str, ...],
-        limit: int,
-        min_relevance: float,
-        boost_project: str,
-        recency_days: int,
-    ) -> list[MemoryEntry]:
-        conditions: list[str] = ["superseded_by IS NULL"]
-        params: list = []
-
-        if memory_type:
-            conditions.append("type = ?")
-            params.append(memory_type.value)
-        if project:
-            conditions.append("project = ?")
-            params.append(project)
-        if scope:
-            conditions.append("scope = ?")
-            params.append(scope.value)
-        if min_relevance > 0:
-            conditions.append("relevance_score >= ?")
-            params.append(min_relevance)
-        if tags:
-            for tag in tags:
-                conditions.append("INSTR(tags, ?) > 0")
-                params.append(tag)
-        if query:
-            words = query.split()
-            word_conds = []
-            for w in words:
-                word_conds.append("(INSTR(content, ?) > 0 OR INSTR(context, ?) > 0)")
-                params.extend([w, w])
-            conditions.append("(" + " OR ".join(word_conds) + ")")
-
-        where = " AND ".join(conditions) if conditions else "1=1"
-        sql = (
-            f"SELECT * FROM memories WHERE {where} "
-            "ORDER BY relevance_score DESC, created_at DESC LIMIT ?"
-        )
-        params.append(limit)
-
-        rows = conn.execute(sql, params).fetchall()
-        return [self._row_to_memory(r) for r in rows]
 
     def get_recent(self, limit: int = 10) -> list[MemoryEntry]:
         return self.search(limit=limit)
@@ -821,90 +708,44 @@ class MemoryStore:
 
     def preview_decay(self, factor: float, modifiers: dict[str, float]) -> list[dict]:
         with self._connect() as conn:
-            rows = conn.execute("SELECT id, project, relevance_score FROM memories ORDER BY id")
-            changes = []
-            for row in rows:
-                score = row["relevance_score"]
-                projected = score * (factor * modifiers.get(row["id"], 1.0)) if score > 0.01 else score
-                if projected != score or projected < 0.01:
-                    changes.append({
-                        "id": row["id"], "project": row["project"], "before": score,
-                        "after": projected, "delete": projected < 0.01,
-                    })
-            return changes
+            return list(self._decay_changes(conn, factor, modifiers))
 
-    def decay_all(
-        self,
-        factor: float = 0.95,
-        modifiers: dict[str, float] | None = None,
-    ) -> int:
-        total_deleted = 0
-        last_id = ""
+    @staticmethod
+    def _decay_changes(conn, factor, modifiers):
+        if not 0 <= factor <= 1:
+            raise ValueError("Decay factor must be between 0 and 1")
+        rows = conn.execute(
+            "SELECT id, project, relevance_score, trust, access_count FROM memories "
+            "WHERE prior_score IS NULL AND superseded_by IS NULL ORDER BY id"
+        )
+        for row in rows:
+            score = row["relevance_score"]
+            resistance = 0.5 + row["trust"] + min(row["access_count"], 20) / 10
+            multiplier = min(1.0, factor * modifiers.get(row["id"], 1.0))
+            after = score * multiplier ** (1 / resistance)
+            if after != score or after < 0.01:
+                yield {
+                    "id": row["id"], "project": row["project"], "before": score,
+                    "after": after, "demote": after < 0.01, "delete": after < 0.01,
+                }
 
-        while True:
-            deleted, last_id = self._decay_page(factor, last_id, modifiers)
-            total_deleted += deleted
-            if last_id is None:
-                break
-
-        return total_deleted
-
-    def _decay_page(
-        self,
-        factor: float,
-        last_id: str,
-        modifiers: dict[str, float] | None,
-    ) -> tuple[int, str | None]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT id, relevance_score FROM memories WHERE id > ? "
-                "ORDER BY id LIMIT ?",
-                (last_id, _DECAY_PAGE_SIZE),
-            ).fetchall()
-
-            if not rows:
-                return 0, None
-
-            next_cursor = rows[-1]["id"]
-
-            if modifiers:
-                conn.execute("SAVEPOINT decay_page")
-                for row in rows:
-                    mid = row["id"]
-                    effective_factor = factor * modifiers.get(mid, 1.0)
-                    conn.execute(
-                        """
-                        UPDATE memories
-                        SET    relevance_score = relevance_score * ?
-                        WHERE  id = ? AND relevance_score > 0.01
-                        """,
-                        (effective_factor, mid),
-                    )
-                conn.execute("RELEASE SAVEPOINT decay_page")
-            else:
-                ids = [r["id"] for r in rows]
-                placeholders = ",".join("?" * len(ids))
-                conn.execute(
-                    f"""
-                    UPDATE memories
-                    SET    relevance_score = relevance_score * ?
-                    WHERE  id IN ({placeholders}) AND relevance_score > 0.01
-                    """,
-                    [factor] + ids,
-                )
-
-            ids = [r["id"] for r in rows]
-            placeholders = ",".join("?" * len(ids))
-            cur = conn.execute(
-                f"DELETE FROM memories WHERE id IN ({placeholders}) "
-                "AND relevance_score < 0.01",
-                ids,
+    def decay_all(self, factor: float = 0.95, modifiers: dict[str, float] | None = None) -> int:
+        with self._connect() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            changes = list(self._decay_changes(conn, factor, modifiers or {}))
+            conn.executemany(
+                "UPDATE memories SET relevance_score = :after, "
+                "prior_score = CASE WHEN :demote THEN :before END WHERE id = :id",
+                changes,
             )
-            deleted = cur.rowcount
-            conn.commit()
+            return sum(c["demote"] for c in changes)
 
-        return deleted, next_cursor
-
+    def restore(self, memory_id: str) -> bool:
+        with self._connect() as conn, conn:
+            return bool(conn.execute(
+                "UPDATE memories SET relevance_score = prior_score, prior_score = NULL "
+                "WHERE id = ? AND prior_score IS NOT NULL", (memory_id,)
+            ).rowcount)
 
     def save_embedding(self, memory_id: str, embedding: list[float], model_name: str) -> None:
         blob = struct.pack(f"{len(embedding)}f", *embedding)
@@ -957,10 +798,14 @@ class MemoryStore:
         with self._connect() as conn:
             try:
                 sql = ("SELECT e.memory_id, e.embedding FROM memory_embeddings e "
-                       "JOIN memories m ON m.id = e.memory_id WHERE m.superseded_by IS NULL")
+                       "JOIN memories m ON m.id = e.memory_id WHERE m.prior_score IS NULL "
+                       "AND COALESCE(m.valid_from, m.created_at) <= :at "
+                       "AND (m.valid_to > :at OR "
+                       "(m.valid_to IS NULL AND m.superseded_by IS NULL))")
                 if project:
-                    sql += " AND m.project = ?"
-                rows = conn.execute(sql, (project,) if project else ()).fetchall()
+                    sql += " AND m.project = :project"
+                now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+                rows = conn.execute(sql, {"at": now, "project": project}).fetchall()
             except sqlite3.OperationalError:
                 return []
 
@@ -1099,4 +944,9 @@ class MemoryStore:
             tags=tuple(json.loads(row["tags"])),
             gist=MemoryStore._safe_get_row(row, "gist", ""),
             superseded_by=MemoryStore._safe_get_row(row, "superseded_by", ""),
+            valid_from=row["valid_from"] or row["created_at"],
+            valid_to=row["valid_to"] or "",
+            recorded_at=row["recorded_at"] or row["created_at"],
+            origin=row["origin"],
+            trust=row["trust"],
         )

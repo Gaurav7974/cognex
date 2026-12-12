@@ -3,6 +3,7 @@ from typing import Any
 
 from cognex import MemoryType, MemoryScope
 from cognex_mcp.context import CognexContext
+from cognex_mcp.policy import _LOCAL_REVIEW, screen
 from cognex_mcp.sanitizer import (
     sanitize_content,
     sanitize_project,
@@ -26,6 +27,12 @@ async def memory_add(
     tags: list[str] | None = None,
     context: str = "",
     supersedes: str = "",
+    valid_from: str = "",
+    valid_to: str = "",
+    source: str = "agent",
+    high_impact: bool = False,
+    derivable: bool = False,
+    _approval=None,
 ) -> dict[str, Any]:
     # Sanitize inputs — pass memory_type for per-type length limits (P0.1)
     content = sanitize_content(content, memory_type=memory_type)
@@ -52,7 +59,17 @@ async def memory_add(
 
     if supersedes and not project:
         raise ValueError("Corrections require an explicit project")
-    project = project or ctx.engine.active_project
+    project = project or ctx.engine.active_project or ctx.default_scope
+    reviewed = _approval is _LOCAL_REVIEW
+    if not reviewed:
+        pending = screen(ctx, "memory_add", {
+            "content": content, "context": context, "project": project, "supersedes": supersedes,
+            "memory_type": memory_type, "scope": scope, "tags": tags_list, "source": source,
+            "valid_from": valid_from, "valid_to": valid_to, "high_impact": high_impact,
+            "derivable": derivable,
+        })
+        if pending:
+            return pending
     entry = ctx.engine.add_memory(
         content=content,
         memory_type=mem_type,
@@ -61,6 +78,10 @@ async def memory_add(
         tags=tags_tuple,
         context=context,
         supersedes=supersedes,
+        valid_from=valid_from,
+        valid_to=valid_to,
+        origin=f"reviewed:{source}" if reviewed else source,
+        trust=0.9 if reviewed else 0.5,
     )
     node_type = "claim" if mem_type.value in {"fact", "decision", "lesson"} else "evidence"
     ctx.provenance.ensure_node(
@@ -77,6 +98,9 @@ async def memory_add(
         "type": entry.type.value,
         "scope": entry.scope.value,
         "created_at": entry.created_at.isoformat(),
+        "project": entry.project,
+        "provenance": entry.origin,
+        "trust": entry.trust,
     }
 
     if not ctx.engine.current_session:
@@ -260,4 +284,4 @@ async def memory_decay(
 
     removed_count = ctx.engine.decay_memories(factor=factor)
 
-    return {"decay_factor": factor, "memories_removed": removed_count}
+    return {"decay_factor": factor, "memories_removed": 0, "memories_demoted": removed_count}

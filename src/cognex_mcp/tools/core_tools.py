@@ -1,23 +1,46 @@
 
+from datetime import datetime, timezone
 from typing import Any
+from uuid import uuid4
+
+from cognex.maintenance import digest
+from cognex.models import SessionSnapshot
 
 from cognex_mcp.context import CognexContext
 from cognex_mcp.tools.dispatcher import run_in_thread
 from cognex_mcp.sanitizer import sanitize_project
+from cognex_mcp.policy import SENSITIVE
 
 
 async def cognex_start_session(
     session_id: str,
     project: str = "",
+    _explicit: bool = False,
 ) -> dict[str, Any]:
     if not session_id:
         raise ValueError("session_id is required")
 
     ctx = CognexContext.get_instance()
     project = sanitize_project(project or ctx.configured_project)
-    memories = await run_in_thread(
-        ctx.engine.start_session, session_id=session_id, project=project
-    )
+    if _explicit:
+        if not project:
+            raise ValueError("Stateless sessions require a project")
+        handle = uuid4().hex
+        memories = await run_in_thread(ctx.engine.retriever.get_session_context, project=project)
+        with ctx.engine.store._connect() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if ctx.engine.store.get_session(session_id):
+                raise ValueError("Session ID already used")
+            inserted = conn.execute(
+                "INSERT OR IGNORE INTO agent_sessions VALUES (?, ?, ?, ?)",
+                (handle, session_id, project, datetime.now(timezone.utc).isoformat()),
+            )
+            if not inserted.rowcount:
+                raise ValueError("Session ID already active")
+    else:
+        memories = await run_in_thread(
+            ctx.engine.start_session, session_id=session_id, project=project
+        )
 
     # Audit log (direct call - AuditLog is thread-safe)
     ctx.audit.append(
@@ -38,11 +61,15 @@ async def cognex_start_session(
         "session_id": session_id,
         "project": project,
         "context_memories": [
-            {"id": m.id, "content": m.content[:240], "truncated": len(m.content) > 240, "type": m.type.value, "tags": list(m.tags)}
+            {"id": m.id, "content": m.content[:240], "truncated": len(m.content) > 240,
+             "type": m.type.value, "tags": list(m.tags), "trust": m.trust, "provenance": m.origin}
             for m in memories
         ],
     }
+    if _explicit:
+        result["session_handle"] = handle
     if project:
+        result["digest"] = digest(ctx.engine.store, project)
         recent = await run_in_thread(ctx.engine.store.get_sessions, project, 1)
         if recent:
             last = recent[0]
@@ -72,10 +99,12 @@ async def cognex_end_session(
     errors: list[str] | None = None,
     input_tokens: int = 0,
     output_tokens: int = 0,
+    session_handle: str = "",
 ) -> dict[str, Any]:
     ctx = CognexContext.get_instance()
-
-    snapshot = ctx.engine.end_session(
+    if SENSITIVE.search(" ".join([summary, *(key_decisions or []), *(errors or [])])):
+        raise ValueError("Submit sensitive instructions as a high-impact memory for local review")
+    fields = dict(
         summary=summary,
         key_decisions=tuple(key_decisions or []),
         tools_used=tuple(tools_used or []),
@@ -84,7 +113,24 @@ async def cognex_end_session(
         output_tokens=output_tokens,
     )
 
-    # Audit log (direct call - AuditLog is thread-safe)
+    if session_handle:
+        store = ctx.engine.store
+        with store._connect() as conn, conn:
+            row = conn.execute(
+                "DELETE FROM agent_sessions WHERE handle = ? RETURNING *", (session_handle,)
+            ).fetchone()
+            if not row:
+                raise ValueError("Unknown or closed session handle")
+            fields["errors_encountered"] = fields.pop("errors")
+            snapshot = SessionSnapshot(
+                session_id=row["session_id"], project=row["project"],
+                started_at=datetime.fromisoformat(row["started_at"]),
+                ended_at=datetime.now(timezone.utc), **fields,
+            )
+            store.save_session(snapshot)
+    else:
+        snapshot = ctx.engine.end_session(**fields)
+
     ctx.audit.append(
         event_type="session_end",
         session_id=snapshot.session_id,

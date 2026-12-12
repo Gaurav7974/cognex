@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import enum
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 
 
 class MemoryType(enum.Enum):
 
+    EPISODIC = "episodic"
+    SEMANTIC = "semantic"
+    PROCEDURAL = "procedural"
     FACT = "fact"  # A piece of knowledge learned
     PREFERENCE = "preference"  # A user preference discovered
     DECISION = "decision"  # A choice that was made + why
@@ -40,40 +43,22 @@ class MemoryEntry:
     tags: tuple[str, ...] = ()
     gist: str = ""
     superseded_by: str = ""
+    valid_from: str = ""
+    valid_to: str = ""
+    recorded_at: str = ""
+    origin: str = "local"
+    trust: float = 0.5
 
     def touch(self) -> MemoryEntry:
-        return MemoryEntry(
-            id=self.id,
-            type=self.type,
-            scope=self.scope,
-            content=self.content,
-            context=self.context,
+        return replace(
+            self,
             relevance_score=min(self.relevance_score + 0.1, 2.0),
-            created_at=self.created_at,
             last_accessed=datetime.now(timezone.utc),
             access_count=self.access_count + 1,
-            project=self.project,
-            tags=self.tags,
-            gist=self.gist,
-            superseded_by=self.superseded_by,
         )
 
     def decay(self, factor: float = 0.95) -> MemoryEntry:
-        return MemoryEntry(
-            id=self.id,
-            type=self.type,
-            scope=self.scope,
-            content=self.content,
-            context=self.context,
-            relevance_score=round(self.relevance_score * factor, 4),
-            created_at=self.created_at,
-            last_accessed=self.last_accessed,
-            access_count=self.access_count,
-            project=self.project,
-            tags=self.tags,
-            gist=self.gist,
-            superseded_by=self.superseded_by,
-        )
+        return replace(self, relevance_score=round(self.relevance_score * factor, 4))
 
     def as_dict(self) -> dict:
         return {
@@ -91,6 +76,12 @@ class MemoryEntry:
             "project": self.project,
             "tags": list(self.tags),
             "gist": self.gist,
+            "superseded_by": self.superseded_by,
+            "valid_from": self.valid_from,
+            "valid_to": self.valid_to,
+            "recorded_at": self.recorded_at,
+            "origin": self.origin,
+            "trust": self.trust,
         }
 
     @classmethod
@@ -110,6 +101,12 @@ class MemoryEntry:
             project=d.get("project", ""),
             tags=tuple(d.get("tags", [])),
             gist=d.get("gist", ""),
+            superseded_by=d.get("superseded_by", ""),
+            valid_from=d.get("valid_from", ""),
+            valid_to=d.get("valid_to", ""),
+            recorded_at=d.get("recorded_at", ""),
+            origin=d.get("origin", "legacy"),
+            trust=d.get("trust", 0.5),
         )
 
 

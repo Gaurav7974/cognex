@@ -47,8 +47,9 @@ def sanitize_rationale(rationale: str) -> str:
 def sanitize_project(project: str) -> str:
     if not project:
         return ""
-    project = re.sub(r"[^a-zA-Z0-9\-_.]", "", project)
-    return project[:MAX_PROJECT_LENGTH]
+    if len(project) > MAX_PROJECT_LENGTH or not re.fullmatch(r"[a-zA-Z0-9_.-]+", project):
+        raise ValueError("Use a project slug of 1-100 letters, digits, periods, underscores or hyphens")
+    return project
 
 
 def sanitize_tags(tags) -> list[str]:

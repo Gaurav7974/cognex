@@ -37,7 +37,7 @@ async def main():
                     "project": "build-tools",
                 },
             )
-            if saved.isError:
+            if saved.model_dump(by_alias=True).get("isError"):
                 raise RuntimeError(saved.content)
             source_id = json.loads(saved.content[0].text)["id"]
 
@@ -50,7 +50,7 @@ async def main():
                     "filters": {"project": "build-tools"},
                 },
             )
-            if result.isError:
+            if result.model_dump(by_alias=True).get("isError"):
                 raise RuntimeError(result.content)
             hit = json.loads(result.content[0].text)["memories"][0]
             if hit["id"] != source_id:

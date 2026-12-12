@@ -59,6 +59,7 @@ class CognexContext:
     ) -> None:
         self._db_path = db_path
         self._project = project
+        self.default_scope = ""
         self._pool_size = pool_size
 
         # Components — None until _ensure_initialized() is called.

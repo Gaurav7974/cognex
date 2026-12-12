@@ -14,7 +14,7 @@ When the requirement changes, pass the original ID to `memory_add`.
 {"project":"billing","content":"Run migrations with Node 22","tags":["runtime"],"supersedes":"ORIGINAL_ID"}
 ```
 
-End the session with `cognex_end_session`. Include the exact test command, the observed result and the next unfinished step in the summary. On a fresh session, inspect the previous summary and use `recall` to verify the current requirement.
+End the session with `cognex_end_session`. Pass the `session_handle` from startup whenever one was returned. Include the exact test command, the observed result and the next unfinished step in the summary. On a fresh session, inspect the previous summary and use `recall` to verify the current requirement.
 
 ```json
 {"query":"migrations","kind":"memory","filters":{"project":"billing"}}

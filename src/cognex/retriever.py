@@ -36,7 +36,7 @@ class MemoryRetriever:
         top = scored[:limit]
 
         for _, mem in top:
-            self.store.save(mem.touch(), session_id=session_id)
+            self.store.get(mem.id, session_id=session_id)
 
         return [mem for _, mem in top]
 
@@ -62,7 +62,7 @@ class MemoryRetriever:
         if not EmbeddingEngine.AVAILABLE:
             top = bm25_candidates[:limit]
             for mem in top:
-                self.store.save(mem.touch(), session_id=session_id)
+                self.store.get(mem.id, session_id=session_id)
             return top
 
         semantic_results = self.store.search_semantic(
@@ -91,7 +91,7 @@ class MemoryRetriever:
         top_memories = []
         for mid in top_ids:
             mem = memory_by_id[mid]
-            self.store.save(mem.touch(), session_id=session_id)
+            self.store.get(mem.id, session_id=session_id)
             top_memories.append(mem)
 
         return top_memories
@@ -138,7 +138,7 @@ class MemoryRetriever:
         top = unique[:limit]
         touched = []
         for mem in top:
-            self.store.save(mem.touch(), session_id=session_id)
+            self.store.get(mem.id, session_id=session_id)
             touched.append(mem)
 
         return touched

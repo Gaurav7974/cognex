@@ -55,12 +55,12 @@ async def measure(client, coding, context):
         if context:
             label = "doc" + hashlib.sha256(text.encode()).hexdigest()[:12]
             result = await client.call_tool("ctx_index", {"content": text, "source": label})
-            if result.isError or label not in result.content[0].text:
+            if result.model_dump(by_alias=True).get("isError") or label not in result.content[0].text:
                 raise RuntimeError(result.content)
             ids[label] = text
         else:
             result = await client.call_tool("memory_add", {"content": text})
-            if result.isError:
+            if result.model_dump(by_alias=True).get("isError"):
                 raise RuntimeError(result.content)
             ids[json.loads(result.content[0].text)["id"]] = text
     if len(ids) != len(texts):
@@ -75,7 +75,7 @@ async def measure(client, coding, context):
         start = perf_counter()
         result = await client.call_tool(name, args)
         times.append((perf_counter() - start) * 1000)
-        if result.isError:
+        if result.model_dump(by_alias=True).get("isError"):
             raise RuntimeError(result.content)
         sizes.append(len(result.model_dump_json(exclude_none=True).encode()))
         body = result.content[0].text

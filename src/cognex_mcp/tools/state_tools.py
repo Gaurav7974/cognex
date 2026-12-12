@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Any
 from cognex.models import StateUnit
 from cognex_mcp.context import CognexContext
+from cognex_mcp.policy import _LOCAL_REVIEW, SENSITIVE, screen
 from cognex_mcp.sanitizer import sanitize_content, sanitize_project
 from cognex_mcp.tools.dispatcher import run_in_thread
 
@@ -93,6 +94,8 @@ async def handoff_create(project: str, goal_stack: list[str], in_flight_ops: lis
     if not project:
         raise ValueError('project is required')
     ctx = CognexContext.get_instance()
+    if SENSITIVE.search(" ".join([notes, *goal_stack, *(in_flight_ops or [])])):
+        raise ValueError("Submit sensitive instructions as a high-impact memory for local review")
     manifest = await run_in_thread(ctx.handoff.create, project, goal_stack, in_flight_ops or [], notes, prior_baseline)
     ctx.audit.append(event_type='handoff_created', session_id=ctx.engine.current_session, project=project, payload={'manifest_id': manifest['manifest_id'], 'merkle_root': manifest['merkle_root']})
     return {'manifest': manifest, 'serialized': __import__('json').dumps(manifest, separators=(',', ':'))}
@@ -110,7 +113,10 @@ async def reconcile_resolve(conflict_id: str, resolution: str, rationale: str) -
     ctx.audit.append(event_type='reconcile_resolved', session_id=ctx.engine.current_session, project=None, payload={'conflict_id': conflict_id, 'resolution': resolution, 'rationale': rationale})
     return result
 
-async def note_reasoning(kind: str, content: str, refs: list[str] | None=None, project: str='') -> dict[str, Any]:
+async def note_reasoning(
+    kind: str, content: str, refs: list[str] | None = None, project: str = "",
+    source: str = "agent", high_impact: bool = False, derivable: bool = False, _approval=None,
+) -> dict[str, Any]:
     kind = kind.lower()
     content = sanitize_content(content)
     project = sanitize_project(project)
@@ -118,14 +124,23 @@ async def note_reasoning(kind: str, content: str, refs: list[str] | None=None, p
     if not content:
         raise ValueError('content is required')
     ctx = CognexContext.get_instance()
-    project = project or ctx.engine.active_project
+    project = project or ctx.engine.active_project or ctx.default_scope
+    if _approval is not _LOCAL_REVIEW:
+        pending = screen(ctx, "note_reasoning", {
+            "kind": kind, "content": content, "refs": refs, "project": project,
+            "source": source, "high_impact": high_impact, "derivable": derivable,
+        })
+        if pending:
+            return pending
+    origin = f"reviewed:{source}" if _approval is _LOCAL_REVIEW else source
+    tags = ("origin:" + origin,)
     if kind == 'question':
         return await question_raise(content, project, '')
     if kind == 'rejection':
-        decision = ctx.ledger.record(tool_used='note_reasoning', alternatives=(content,), reasoning='rejected during write-ahead reasoning', project=project, session_id=ctx.engine.current_session or '')
+        decision = ctx.ledger.record(tool_used='note_reasoning', tags=tags, alternatives=(content,), reasoning='rejected during write-ahead reasoning', project=project, session_id=ctx.engine.current_session or '')
         return {'kind': kind, 'decision_id': decision.id}
     if kind == 'decision':
-        decision = ctx.ledger.record(tool_used='note_reasoning', reasoning=content, project=project, session_id=ctx.engine.current_session or '')
+        decision = ctx.ledger.record(tool_used='note_reasoning', tags=tags, reasoning=content, project=project, session_id=ctx.engine.current_session or '')
         node = ctx.provenance.ensure_node('claim', 'decisions', decision.id, project, decision.session_id)
         for ref in refs:
             try:
@@ -135,7 +150,7 @@ async def note_reasoning(kind: str, content: str, refs: list[str] | None=None, p
         return {'kind': kind, 'decision_id': decision.id}
     unit_type = 'constraint' if kind == 'constraint' else 'task_state'
     status = 'assumed' if kind == 'assumption' else 'inferred'
-    unit = StateUnit(unit_type=unit_type, content=content, project=project, session_id=ctx.engine.current_session or '', epistemic_status=status, depends_on=tuple(refs))
+    unit = StateUnit(unit_type=unit_type, tags=tags, content=content, project=project, session_id=ctx.engine.current_session or '', epistemic_status=status, depends_on=tuple(refs))
     await run_in_thread(ctx.unit_store.save, unit)
     node_type = 'constraint' if kind == 'constraint' else 'assumption'
     ctx.provenance.ensure_node(node_type, 'cognitive_units', unit.unit_id, project, unit.session_id)

@@ -3,10 +3,19 @@ from typing import Any
 from mcp import types
 
 
+WRITE_POLICY = {
+    "session_handle": {"type": "string", "minLength": 1, "description": "Use the project of this open session."},
+    "source": {"type": "string", "enum": ["agent", "user", "code", "tool", "tool_output", "web", "email"],
+               "description": "Declare the actual origin. Web, email and tool content waits for local approval. Never retry under a different source."},
+    "high_impact": {"type": "boolean", "description": "Require local confirmation before use."},
+    "derivable": {"type": "boolean", "description": "True for facts reproducible from code or output."},
+}
+
+
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "name": "cognex_start_session",
-        "description": "Start work with a unique session ID and project. Returns the previous session summary and project context.",
+        "description": "Start a new coding session in a project. Load the last session summary and prior progress. Keep session_handle if returned.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -25,10 +34,11 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "cognex_end_session",
-        "description": "Save progress, test results and next steps for the next agent. Call after starting a session.",
+        "description": "End the current session and save progress. Summarize completed work, test results, blockers and next steps.",
         "inputSchema": {
             "type": "object",
             "properties": {
+                "session_handle": {"type": "string", "minLength": 1, "description": "Use the handle returned by stateless start."},
                 "summary": {"type": "string", "description": "Session summary"},
                 "key_decisions": {
                     "type": "array",
@@ -61,16 +71,19 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "memory_add",
-        "description": "Save a durable fact, preference or lesson. To correct a memory, supply its ID as supersedes and use the same project.",
+        "description": "Save a durable fact, preference, workflow or lesson. Replace a memory using supersedes in the same project. Check for quarantine.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "supersedes": {"type": "string", "minLength": 1},
+                **WRITE_POLICY,
+                "valid_from": {"type": "string", "description": "Inclusive effective time, ISO 8601."},
+                "valid_to": {"type": "string", "description": "Exclusive end, ISO 8601."},
+                "supersedes": {"type": "string", "minLength": 1, "description": "Current memory ID in the same project. Supply complete replacement content and metadata."},
                 "content": {"type": "string", "description": "Memory content"},
                 "memory_type": {
                     "type": "string",
-                    "description": "Type: fact, preference, decision, pattern, context, lesson",
-                    "enum": ["fact", "preference", "decision", "pattern", "context", "lesson"],
+                    "description": "Use procedural for workflows, episodic for events, semantic for stable facts and decision for a correctable choice. Use note_reasoning for the rationale.",
+                    "enum": ["fact", "preference", "decision", "pattern", "context", "lesson", "episodic", "semantic", "procedural"],
                     "default": "fact",
                 },
                 "scope": {
@@ -92,15 +105,20 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "recall",
-        "description": "Search a project using filters.project. Expand a hit using its kind, source_id and detail=full. Check status before acting.",
+        "description": "Search saved memories, earlier decisions and project constraints. Look up a cited source or what was true on a date. Scope with filters.project or session_handle.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "default": ""},
-                "source_id": {"type": "string", "description": "Expand a hit by id with its source kind and optional project filter."},
+                "session_handle": {"type": "string", "minLength": 1},
+                "resolve_current": {"type": "boolean", "description": "Follow a memory citation to its latest version within one project."},
+                "valid_at": {"type": "string", "description": "Effective time for memory search, ISO 8601."},
+                "known_at": {"type": "string", "description": "Recording cutoff for memory search, ISO 8601. Pair with valid_at to reconstruct past knowledge."},
+                "max_tokens": {"type": "integer", "minimum": 64, "description": "Estimated result budget using four UTF-8 bytes per token."},
+                "source_id": {"type": "string", "description": "Use the exact ID and kind from a hit. Omit query, tags, type, valid_at and known_at."},
                 "kind": {"type": "string", "enum": ["all", "memory", "unit", "decision"], "default": "all"},
-                "detail": {"type": "string", "enum": ["ids", "snippets", "full"], "default": "snippets"},
-                "filters": {"type": "object", "properties": {"project": {"type": "string"}, "type": {"type": "string"}, "tags": {"type": "array", "items": {"type": "string"}}}},
+                "detail": {"type": "string", "description": "Start with ids or snippets. Request full for one cited source.", "enum": ["ids", "snippets", "full"], "default": "snippets"},
+                "filters": {"type": "object", "description": 'Example {"project":"payments"}. Unscoped queries can span projects.', "properties": {"project": {"type": "string"}, "type": {"type": "string"}, "tags": {"type": "array", "items": {"type": "string"}}}},
                 "limit": {"type": "integer", "default": 8},
             },
             "required": [],
@@ -108,7 +126,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "note_reasoning",
-        "description": "Record a decision, rejected option and reason, assumption, constraint or open question for a project.",
+        "description": "Record why a project decision was made or an option rejected. Save an assumption, constraint or unresolved question for later review.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -117,6 +135,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "enum": ["decision", "assumption", "rejection", "constraint", "question"],
                 },
                 "content": {"type": "string"},
+                **WRITE_POLICY,
                 "refs": {"type": "array", "items": {"type": "string"}},
                 "project": {"type": "string"},
             },
@@ -125,19 +144,19 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "question_resolve",
-        "description": "Resolve a previously recorded question using its ID and the saved answer reference.",
+        "description": "Resolve an open question by linking its ID to an existing answer reference in the same project.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "question_id": {"type": "string"},
-                "answer_ref": {"type": "string"},
+                "answer_ref": {"type": "string", "description": "ID of a saved memory, decision or unit. Save the answer first."},
             },
             "required": ["question_id", "answer_ref"],
         },
     },
     {
         "name": "handoff_create",
-        "description": "Create a signed handoff with goals, pending work, decisions and open questions. Pass serialized to handoff_resume.",
+        "description": "Create a signed handoff manifest to transfer current goals and in-flight work to another agent. Return the serialized value.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -152,10 +171,10 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "handoff_resume",
-        "description": "Verify a signed manifest using the local key and resume a project on the same Cognex installation.",
+        "description": "Verify a signed handoff and restore goals and pending operations from an existing manifest. Continue only when status is ready.",
         "inputSchema": {
             "type": "object",
-            "properties": {"manifest_json": {"type": "string"}},
+            "properties": {"manifest_json": {"type": "string", "description": "Exact serialized JSON string from handoff_create. A manifest ID is insufficient."}},
             "required": ["manifest_json"],
         },
     },

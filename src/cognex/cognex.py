@@ -157,9 +157,17 @@ class CognexEngine:
         tags: tuple[str, ...] = (),
         context: str = "",
         supersedes: str = "",
+        valid_from: str = "",
+        valid_to: str = "",
+        origin: str = "local",
+        trust: float = 0.5,
     ) -> MemoryEntry:
         entry = MemoryEntry(
             type=memory_type,
+            valid_from=valid_from,
+            valid_to=valid_to,
+            origin=origin,
+            trust=trust,
             scope=scope,
             content=content,
             context=context,
