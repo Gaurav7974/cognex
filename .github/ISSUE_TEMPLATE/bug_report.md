@@ -1,26 +1,24 @@
 ---
-name: Bug Report
-about: Something broken? Tell us.
+name: Bug report
+about: Report a reproducible problem
 labels: bug
 ---
 
-**Tool name**
-Which Cognex tool is broken? (e.g. memory_add, trust_check)
+## What happened?
 
-**What happened**
-Clear description of the bug.
+Describe the command or tool call, the expected result and what happened instead.
 
-**To reproduce**
-Steps to reproduce the behavior.
+## How can we reproduce it?
 
-**Expected behavior**
-What should have happened.
+Give the smallest set of steps that reproduces the problem using synthetic data and a disposable database.
 
-**Environment**
-- OS:
-- Python version:
-- Cognex version:
-- AI tool (Claude Code / OpenCode / Cursor / other):
+## Environment
 
-**Logs**
-Paste any error output here.
+- Cognex version from `cognex --version`
+- Python version and operating system
+- Installation method
+- MCP client and SDK version, if applicable
+
+## Redacted output
+
+Include only relevant error lines. Remove personal paths, tokens, memory content and other private information. Never attach a database, signing key or complete client configuration.

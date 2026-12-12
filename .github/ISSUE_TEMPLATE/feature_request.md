@@ -1,18 +1,17 @@
 ---
-name: Feature Request
-about: Suggest an improvement or new tool
+name: Feature request
+about: Suggest an improvement to Cognex
 labels: enhancement
 ---
 
-**What problem does this solve?**
+## What are you trying to do?
 
-**Describe the solution**
+Describe the workflow and where it falls short.
 
-**Which tool category does this belong to?**
-- [ ] Memory
-- [ ] Session
-- [ ] Trust
-- [ ] Ledger
-- [ ] Teleport
-- [ ] Swarm
-- [ ] New category
+## What would help?
+
+Give a small example using fictional data. Include any constraints around project isolation, offline use or client compatibility.
+
+## What have you tried?
+
+Mention existing tools or workarounds and how you would tell whether the change helped.

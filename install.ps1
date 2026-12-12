@@ -1,5 +1,5 @@
-Write-Host "Downloading Cognex..." -ForegroundColor Cyan
-pip install cognex --upgrade --quiet
+python -m pip install "cognex==0.3.0"
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# Hand off to the Python installer for the UI and platform config
-cognex-install
+python -m cognex_mcp.installer @args
+exit $LASTEXITCODE

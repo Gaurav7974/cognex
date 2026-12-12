@@ -1,0 +1,6 @@
+include CHANGELOG.md mcp.example.json
+include docs/configuration.md docs/examples.md docs/guides.md docs/hooks.md docs/tools.md docs/upgrade-0.3.md
+include examples/basic_usage.py examples/fresh_session.py examples/session_workflow.py
+prune tests
+prune eval
+prune demo

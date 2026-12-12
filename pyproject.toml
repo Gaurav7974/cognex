@@ -1,34 +1,37 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "cognex"
-version = "0.2.0"
-description = "Your AI forgets everything. Cognex doesn't."
-readme = "README.md"
+version = "0.3.0"
+description = "Local SQLite memory for coding agents with MCP recall, traceable corrections and signed handoffs."
+readme = {file = "README.md", content-type = "text/markdown"}
 requires-python = ">=3.10"
-license = {text = "MIT"}
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
-  {name = "Gaurav Singh", email = "singhgaurav7974@gmail.com"}
+  {name = "Gaurav Singh"}
 ]
 keywords = [
   "mcp",
   "memory",
   "ai-agents",
   "persistent-memory",
-  "claude",
-  "llm",
+  "sqlite",
+  "memory-retrieval",
   "model-context-protocol"
 ]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",
-  "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Database",
   "Topic :: Software Development :: Libraries :: Python Modules",
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
@@ -50,19 +53,32 @@ dev = [
 [project.scripts]
 cognex = "cognex_mcp.server:main"
 cognex-sync = "cognex_sync.server:main"
-cognex-install = "cognex_mcp.installer:run_install"
+cognex-install = "cognex_mcp.installer:main"
 
 [project.urls]
 Homepage = "https://github.com/Gaurav7974/cognex"
 Repository = "https://github.com/Gaurav7974/cognex"
 Issues = "https://github.com/Gaurav7974/cognex/issues"
+Documentation = "https://github.com/Gaurav7974/cognex/blob/main/docs/tools.md"
 Changelog = "https://github.com/Gaurav7974/cognex/blob/main/CHANGELOG.md"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
+include-package-data = false
+
+[tool.setuptools.package-data]
+cognex_mcp = [
+  "plugin/.claude-plugin/plugin.json",
+  "plugin/hooks/hooks.json",
+  "plugin/README.md",
+  "plugin/skills/cognex/SKILL.md",
+  "plugin/skills/cognex/agents/openai.yaml",
+]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["cognex", "cognex.*", "cognex_mcp", "cognex_mcp.*", "cognex_sync", "cognex_sync.*"]
+namespaces = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

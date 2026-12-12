@@ -1,12 +1,26 @@
-import sys
-import asyncio
-sys.path.insert(0, '../src')
-from cognex_mcp.tools import handle_tool_call
+"""Save a decision and look it up in a temporary SQLite database."""
 
-async def main():
-    result = await handle_tool_call('memory_add', {'content': 'Always use type hints in Python code', 'memory_type': 'preference', 'project': 'example'})
-    print('Added:', result)
-    result = await handle_tool_call('memory_search', {'query': 'python', 'project': 'example'})
-    print('Found:', result)
-if __name__ == '__main__':
-    asyncio.run(main())
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from cognex import MemoryEntry, MemoryStore
+
+
+def main():
+    with TemporaryDirectory() as directory:
+        store = MemoryStore(Path(directory) / "example.db")
+        try:
+            decision = MemoryEntry(
+                id="build-cache",
+                project="build-tools",
+                content="Use SQLite for the offline build cache.",
+            )
+            store.save(decision)
+            for hit in store.search(query="offline", project="build-tools", limit=5):
+                print(hit.id, hit.content)
+        finally:
+            store.close()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,8 +1,5 @@
 #!/bin/sh
 set -e
 
-echo "Downloading Cognex..."
-pip install cognex --upgrade --quiet
-
-# Hand off to the Python installer for the UI and platform config
-cognex-install
+python -m pip install "cognex==0.3.0"
+python -m cognex_mcp.installer "$@"

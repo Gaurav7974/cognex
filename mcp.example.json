@@ -1,9 +1,8 @@
 {
   "mcpServers": {
     "cognex": {
-      "command": "uvx",
-      "args": ["cognex"],
-      "env": {}
+      "command": "/absolute/path/to/venv/bin/cognex",
+      "args": ["--project", "payments"]
     }
   }
 }

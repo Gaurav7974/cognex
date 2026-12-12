@@ -6,7 +6,11 @@ on:
       - "v*"
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   publish:
+    needs: checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,14 +20,73 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Match the release tag to the package version
+        run: |
+          python - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+          if os.environ["GITHUB_REF_NAME"] != f"v{version}":
+              raise SystemExit(f"Expected release tag v{version}")
+          PY
+
       - name: Install build tools
         run: pip install build twine
 
       - name: Build package
         run: python -m build
 
+      - name: Verify the built wheel in isolation
+        run: |
+          python -m twine check --strict dist/*
+          python - <<'PY'
+          from pathlib import Path
+          from tarfile import open as open_tar
+          from zipfile import ZipFile
+
+          dist = Path("dist")
+          wheel, = dist.glob("cognex-*.whl")
+          source, = dist.glob("cognex-*.tar.gz")
+          runtime = {p.relative_to("src").as_posix() for p in Path("src").rglob("*.py")}
+          runtime.update({
+              "cognex_mcp/plugin/.claude-plugin/plugin.json",
+              "cognex_mcp/plugin/hooks/hooks.json",
+              "cognex_mcp/plugin/README.md",
+              "cognex_mcp/plugin/skills/cognex/SKILL.md",
+              "cognex_mcp/plugin/skills/cognex/agents/openai.yaml",
+          })
+          with ZipFile(wheel) as archive:
+              files = {name for name in archive.namelist() if ".dist-info/" not in name}
+              if files != runtime:
+                  raise SystemExit(f"Unexpected wheel contents: {files ^ runtime}")
+          public = {"PKG-INFO", "LICENSE", "MANIFEST.in", "README.md", "pyproject.toml", "setup.cfg"}
+          for line in Path("MANIFEST.in").read_text().splitlines():
+              if line.startswith("include "):
+                  public.update(line.split()[1:])
+          with open_tar(source) as archive:
+              files = {m.name.split("/", 1)[1] for m in archive if m.isfile()}
+              extras = files - public - {"src/" + name for name in runtime}
+              unexpected = {name for name in extras if not name.startswith("src/cognex.egg-info/")}
+              if unexpected:
+                  raise SystemExit(f"Unexpected source files: {unexpected}")
+          PY
+          python -m venv "$RUNNER_TEMP/smoke"
+          source "$RUNNER_TEMP/smoke/bin/activate"
+          python -m pip install dist/*.whl
+          cd "$RUNNER_TEMP"
+          cognex-install --help
+          cognex doctor
+
+      - name: Upgrade a disposable 0.2.0 database
+        run: |
+          python -m venv "$RUNNER_TEMP/previous"
+          "$RUNNER_TEMP/previous/bin/python" -m pip install cognex==0.2.0 mcp==1.30.0
+          python -m eval.check_upgrade "$RUNNER_TEMP/previous/bin/python" "$RUNNER_TEMP/smoke/bin/python"
+
       - name: Publish to PyPI
         env:
           TWINE_USERNAME: __token__
           TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
-        run: twine upload dist/*
+        run: twine upload dist/cognex-*.whl dist/cognex-*.tar.gz
