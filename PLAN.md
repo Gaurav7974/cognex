@@ -24,3 +24,7 @@ The twelve explicit targets supersede the earlier constraints on schema, SDK, ho
 ## User revision · public MCP comparison
 
 Test the actual stdio interfaces on LoCoMo10 alongside the already planned LongMemEval-S and LoCoMo evaluations. Include locally runnable free alternatives with comparable write/search tools. Preserve all benchmark questions, isolate conversations, use a common scoring rule, report throughput, failures and exclusions. No configuring personal clients or hosted providers.
+
+## User revision · prompt quality
+
+Review current upstream MCP tool descriptions and server instructions in parallel. Freeze additional independent selection cases before editing descriptions. Compare existing and revised wording on the same offline selector, retain the eight names and argument contract, verify discovery and run tests again. No new product capabilities.
