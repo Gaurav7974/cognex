@@ -1,0 +1,70 @@
+{
+  "cognex_start_session": {
+    "bytes": [
+      148
+    ],
+    "estimated_tokens": [
+      37
+    ]
+  },
+  "note_reasoning": {
+    "bytes": [
+      98
+    ],
+    "estimated_tokens": [
+      25
+    ]
+  },
+  "memory_add": {
+    "bytes": [
+      228
+    ],
+    "estimated_tokens": [
+      57
+    ]
+  },
+  "question_resolve": {
+    "bytes": [
+      111
+    ],
+    "estimated_tokens": [
+      28
+    ]
+  },
+  "recall": {
+    "bytes": [
+      300,
+      406,
+      453
+    ],
+    "estimated_tokens": [
+      75,
+      102,
+      114
+    ]
+  },
+  "handoff_create": {
+    "bytes": [
+      1365
+    ],
+    "estimated_tokens": [
+      342
+    ]
+  },
+  "handoff_resume": {
+    "bytes": [
+      398
+    ],
+    "estimated_tokens": [
+      100
+    ]
+  },
+  "cognex_end_session": {
+    "bytes": [
+      224
+    ],
+    "estimated_tokens": [
+      56
+    ]
+  }
+}

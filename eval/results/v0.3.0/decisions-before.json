@@ -1,0 +1,750 @@
+{
+  "summary": {
+    "topic": {
+      "total": 36,
+      "hit1": 23,
+      "hit5": 23
+    },
+    "question": {
+      "total": 36,
+      "hit1": 0,
+      "hit5": 0
+    },
+    "variant": {
+      "total": 36,
+      "hit1": 11,
+      "hit5": 11
+    },
+    "negative": {
+      "empty": 6,
+      "total": 6
+    }
+  },
+  "negatives": [
+    [],
+    [],
+    [],
+    [],
+    [],
+    []
+  ],
+  "rows": [
+    {
+      "case": 0,
+      "kind": "topic",
+      "hits": [
+        0
+      ],
+      "rank": 1
+    },
+    {
+      "case": 0,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 0,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 1,
+      "kind": "topic",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 1,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 1,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 2,
+      "kind": "topic",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 2,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 2,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 3,
+      "kind": "topic",
+      "hits": [
+        3
+      ],
+      "rank": 1
+    },
+    {
+      "case": 3,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 3,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 4,
+      "kind": "topic",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 4,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 4,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 5,
+      "kind": "topic",
+      "hits": [
+        5,
+        3
+      ],
+      "rank": 1
+    },
+    {
+      "case": 5,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 5,
+      "kind": "variant",
+      "hits": [
+        5
+      ],
+      "rank": 1
+    },
+    {
+      "case": 6,
+      "kind": "topic",
+      "hits": [
+        6
+      ],
+      "rank": 1
+    },
+    {
+      "case": 6,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 6,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 7,
+      "kind": "topic",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 7,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 7,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 8,
+      "kind": "topic",
+      "hits": [
+        8
+      ],
+      "rank": 1
+    },
+    {
+      "case": 8,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 8,
+      "kind": "variant",
+      "hits": [
+        8
+      ],
+      "rank": 1
+    },
+    {
+      "case": 9,
+      "kind": "topic",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 9,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 9,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 10,
+      "kind": "topic",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 10,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 10,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 11,
+      "kind": "topic",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 11,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 11,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 12,
+      "kind": "topic",
+      "hits": [
+        12
+      ],
+      "rank": 1
+    },
+    {
+      "case": 12,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 12,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 13,
+      "kind": "topic",
+      "hits": [
+        13
+      ],
+      "rank": 1
+    },
+    {
+      "case": 13,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 13,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 14,
+      "kind": "topic",
+      "hits": [
+        14
+      ],
+      "rank": 1
+    },
+    {
+      "case": 14,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 14,
+      "kind": "variant",
+      "hits": [
+        14
+      ],
+      "rank": 1
+    },
+    {
+      "case": 15,
+      "kind": "topic",
+      "hits": [
+        15
+      ],
+      "rank": 1
+    },
+    {
+      "case": 15,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 15,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 16,
+      "kind": "topic",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 16,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 16,
+      "kind": "variant",
+      "hits": [
+        16
+      ],
+      "rank": 1
+    },
+    {
+      "case": 17,
+      "kind": "topic",
+      "hits": [
+        17
+      ],
+      "rank": 1
+    },
+    {
+      "case": 17,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 17,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 18,
+      "kind": "topic",
+      "hits": [
+        18
+      ],
+      "rank": 1
+    },
+    {
+      "case": 18,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 18,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 19,
+      "kind": "topic",
+      "hits": [
+        19
+      ],
+      "rank": 1
+    },
+    {
+      "case": 19,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 19,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 20,
+      "kind": "topic",
+      "hits": [
+        20
+      ],
+      "rank": 1
+    },
+    {
+      "case": 20,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 20,
+      "kind": "variant",
+      "hits": [
+        20
+      ],
+      "rank": 1
+    },
+    {
+      "case": 21,
+      "kind": "topic",
+      "hits": [
+        21
+      ],
+      "rank": 1
+    },
+    {
+      "case": 21,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 21,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 22,
+      "kind": "topic",
+      "hits": [
+        22
+      ],
+      "rank": 1
+    },
+    {
+      "case": 22,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 22,
+      "kind": "variant",
+      "hits": [
+        22
+      ],
+      "rank": 1
+    },
+    {
+      "case": 23,
+      "kind": "topic",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 23,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 23,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 24,
+      "kind": "topic",
+      "hits": [
+        24
+      ],
+      "rank": 1
+    },
+    {
+      "case": 24,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 24,
+      "kind": "variant",
+      "hits": [
+        24
+      ],
+      "rank": 1
+    },
+    {
+      "case": 25,
+      "kind": "topic",
+      "hits": [
+        25
+      ],
+      "rank": 1
+    },
+    {
+      "case": 25,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 25,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 26,
+      "kind": "topic",
+      "hits": [
+        26
+      ],
+      "rank": 1
+    },
+    {
+      "case": 26,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 26,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 27,
+      "kind": "topic",
+      "hits": [
+        27
+      ],
+      "rank": 1
+    },
+    {
+      "case": 27,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 27,
+      "kind": "variant",
+      "hits": [
+        27
+      ],
+      "rank": 1
+    },
+    {
+      "case": 28,
+      "kind": "topic",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 28,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 28,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 29,
+      "kind": "topic",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 29,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 29,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 30,
+      "kind": "topic",
+      "hits": [
+        30
+      ],
+      "rank": 1
+    },
+    {
+      "case": 30,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 30,
+      "kind": "variant",
+      "hits": [
+        30
+      ],
+      "rank": 1
+    },
+    {
+      "case": 31,
+      "kind": "topic",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 31,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 31,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 32,
+      "kind": "topic",
+      "hits": [
+        32
+      ],
+      "rank": 1
+    },
+    {
+      "case": 32,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 32,
+      "kind": "variant",
+      "hits": [
+        32
+      ],
+      "rank": 1
+    },
+    {
+      "case": 33,
+      "kind": "topic",
+      "hits": [
+        33
+      ],
+      "rank": 1
+    },
+    {
+      "case": 33,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 33,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 34,
+      "kind": "topic",
+      "hits": [
+        34
+      ],
+      "rank": 1
+    },
+    {
+      "case": 34,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 34,
+      "kind": "variant",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 35,
+      "kind": "topic",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 35,
+      "kind": "question",
+      "hits": [],
+      "rank": null
+    },
+    {
+      "case": 35,
+      "kind": "variant",
+      "hits": [
+        35
+      ],
+      "rank": 1
+    }
+  ]
+}

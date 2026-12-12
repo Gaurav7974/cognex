@@ -14,6 +14,11 @@ from tokenizers import Tokenizer
 
 from cognex import MemoryEntry, MemoryStore
 
+if __package__:
+    from .evidence_lab.corpus import dataset as dataset_records
+else:
+    from evidence_lab.corpus import dataset as dataset_records
+
 
 class Model:
     def __init__(self, path, size):
@@ -33,7 +38,7 @@ class Model:
 
 def groups(root, dataset):
     if dataset == "long":
-        data = json.loads((root / "longmemeval_s_cleaned.json").read_text(encoding="utf-8"))
+        data = dataset_records(root, "long")
         for q in data:
             docs = {}
             for key, date, turns in zip(q["haystack_session_ids"], q["haystack_dates"],
@@ -42,7 +47,7 @@ def groups(root, dataset):
             yield docs, [(q["question"], str(q["answer"]), set(q["answer_session_ids"]),
                           q["question_id"].endswith("_abs"))]
     else:
-        data = json.loads((root / "locomo10.json").read_text(encoding="utf-8"))
+        data = dataset_records(root, "loco")
         for row in data:
             conversation = row["conversation"]
             docs = {}

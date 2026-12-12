@@ -1,0 +1,301 @@
+{
+  "version": "0.3.0",
+  "total": {
+    "decision": 24,
+    "alternate_terms": 24,
+    "natural_question": 24,
+    "rejection": 24,
+    "current_constraint": 24,
+    "old_citation": 24,
+    "resolved_question": 24,
+    "pending_task": 3
+  },
+  "passed": {
+    "decision": 24,
+    "alternate_terms": 15,
+    "natural_question": 24,
+    "rejection": 24,
+    "current_constraint": 24,
+    "old_citation": 24,
+    "resolved_question": 24,
+    "pending_task": 3
+  },
+  "cases": [
+    {
+      "project": "atlas",
+      "topic": "invoice retries",
+      "decision": true,
+      "alternate_terms": true,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "atlas",
+      "topic": "schema upgrades",
+      "decision": true,
+      "alternate_terms": false,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "atlas",
+      "topic": "session storage",
+      "decision": true,
+      "alternate_terms": true,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "atlas",
+      "topic": "audit events",
+      "decision": true,
+      "alternate_terms": true,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "atlas",
+      "topic": "asset delivery",
+      "decision": true,
+      "alternate_terms": false,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "atlas",
+      "topic": "image uploads",
+      "decision": true,
+      "alternate_terms": true,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "atlas",
+      "topic": "report exports",
+      "decision": true,
+      "alternate_terms": true,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "atlas",
+      "topic": "webhook processing",
+      "decision": true,
+      "alternate_terms": false,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "atlas",
+      "pending_task": true
+    },
+    {
+      "project": "birch",
+      "topic": "invoice retries",
+      "decision": true,
+      "alternate_terms": true,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "birch",
+      "topic": "schema upgrades",
+      "decision": true,
+      "alternate_terms": false,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "birch",
+      "topic": "session storage",
+      "decision": true,
+      "alternate_terms": true,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "birch",
+      "topic": "audit events",
+      "decision": true,
+      "alternate_terms": true,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "birch",
+      "topic": "asset delivery",
+      "decision": true,
+      "alternate_terms": false,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "birch",
+      "topic": "image uploads",
+      "decision": true,
+      "alternate_terms": true,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "birch",
+      "topic": "report exports",
+      "decision": true,
+      "alternate_terms": true,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "birch",
+      "topic": "webhook processing",
+      "decision": true,
+      "alternate_terms": false,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "birch",
+      "pending_task": true
+    },
+    {
+      "project": "cedar",
+      "topic": "invoice retries",
+      "decision": true,
+      "alternate_terms": true,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "cedar",
+      "topic": "schema upgrades",
+      "decision": true,
+      "alternate_terms": false,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "cedar",
+      "topic": "session storage",
+      "decision": true,
+      "alternate_terms": true,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "cedar",
+      "topic": "audit events",
+      "decision": true,
+      "alternate_terms": true,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "cedar",
+      "topic": "asset delivery",
+      "decision": true,
+      "alternate_terms": false,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "cedar",
+      "topic": "image uploads",
+      "decision": true,
+      "alternate_terms": true,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "cedar",
+      "topic": "report exports",
+      "decision": true,
+      "alternate_terms": true,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "cedar",
+      "topic": "webhook processing",
+      "decision": true,
+      "alternate_terms": false,
+      "natural_question": true,
+      "rejection": true,
+      "current_constraint": true,
+      "old_citation": true,
+      "resolved_question": true
+    },
+    {
+      "project": "cedar",
+      "pending_task": true
+    }
+  ]
+}
