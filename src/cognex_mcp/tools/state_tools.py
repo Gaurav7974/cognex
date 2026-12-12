@@ -4,14 +4,18 @@ from datetime import datetime, timezone
 from typing import Any
 from cognex.models import StateUnit
 from cognex_mcp.context import CognexContext
-from cognex_mcp.policy import _LOCAL_REVIEW, SENSITIVE, screen
+from cognex.review import Approval
+from cognex_mcp.policy import SENSITIVE, screen
 from cognex_mcp.sanitizer import sanitize_content, sanitize_project
 from cognex_mcp.tools.dispatcher import run_in_thread
 
 
-def _insert_question(store, question_id: str, content: str, project: str, scope: str, session_id: str, now: str) -> None:
+def _insert_question(store, question_id: str, content: str, project: str, scope: str, session_id: str, now: str,
+                     approval: Approval | None = None) -> None:
     """Run on thread-pool — keeps DB writes off the async event loop."""
-    with store._connect() as conn:
+    with store._connect() as conn, conn:
+        if approval:
+            approval.consume(conn)
         conn.execute(
             "INSERT INTO open_questions "
             "(question_id, content, project, scope, raised_in_session, status, created_at) "
@@ -58,7 +62,7 @@ async def provenance_link(from_ref: str, to_ref: str, edge_type: str, rationale:
     edge_id = await run_in_thread(ctx.provenance.link, from_ref, to_ref, edge_type, rationale)
     return {'edge_id': edge_id, 'from_ref': from_ref, 'to_ref': to_ref, 'edge_type': edge_type}
 
-async def question_raise(content: str, project: str='', scope: str='') -> dict[str, Any]:
+async def question_raise(content: str, project: str='', scope: str='', *, approval: Approval | None = None) -> dict[str, Any]:
     content = sanitize_content(content)
     project = sanitize_project(project)
     if not content:
@@ -66,7 +70,7 @@ async def question_raise(content: str, project: str='', scope: str='') -> dict[s
     ctx = CognexContext.get_instance()
     question_id = uuid.uuid4().hex[:16]
     now = datetime.now(timezone.utc).isoformat()
-    await run_in_thread(_insert_question, ctx.unit_store, question_id, content, project, scope, ctx.engine.current_session or '', now)
+    await run_in_thread(_insert_question, ctx.unit_store, question_id, content, project, scope, ctx.engine.current_session or '', now, approval)
     ctx.provenance.ensure_node('question', 'open_questions', question_id, project, ctx.engine.current_session or '')
     return {'question_id': question_id, 'status': 'open', 'created_at': now}
 
@@ -125,22 +129,23 @@ async def note_reasoning(
         raise ValueError('content is required')
     ctx = CognexContext.get_instance()
     project = project or ctx.engine.active_project or ctx.default_scope
-    if _approval is not _LOCAL_REVIEW:
+    approval = _approval if isinstance(_approval, Approval) else None
+    if not approval:
         pending = screen(ctx, "note_reasoning", {
             "kind": kind, "content": content, "refs": refs, "project": project,
             "source": source, "high_impact": high_impact, "derivable": derivable,
         })
         if pending:
             return pending
-    origin = f"reviewed:{source}" if _approval is _LOCAL_REVIEW else source
+    origin = f"reviewed:{source}" if approval else source
     tags = ("origin:" + origin,)
     if kind == 'question':
-        return await question_raise(content, project, '')
+        return await question_raise(content, project, '', approval=approval)
     if kind == 'rejection':
-        decision = ctx.ledger.record(tool_used='note_reasoning', tags=tags, alternatives=(content,), reasoning='rejected during write-ahead reasoning', project=project, session_id=ctx.engine.current_session or '')
+        decision = ctx.ledger.record(approval=approval, tool_used='note_reasoning', tags=tags, alternatives=(content,), reasoning='rejected during write-ahead reasoning', project=project, session_id=ctx.engine.current_session or '')
         return {'kind': kind, 'decision_id': decision.id}
     if kind == 'decision':
-        decision = ctx.ledger.record(tool_used='note_reasoning', tags=tags, reasoning=content, project=project, session_id=ctx.engine.current_session or '')
+        decision = ctx.ledger.record(approval=approval, tool_used='note_reasoning', tags=tags, reasoning=content, project=project, session_id=ctx.engine.current_session or '')
         node = ctx.provenance.ensure_node('claim', 'decisions', decision.id, project, decision.session_id)
         for ref in refs:
             try:
@@ -151,7 +156,7 @@ async def note_reasoning(
     unit_type = 'constraint' if kind == 'constraint' else 'task_state'
     status = 'assumed' if kind == 'assumption' else 'inferred'
     unit = StateUnit(unit_type=unit_type, tags=tags, content=content, project=project, session_id=ctx.engine.current_session or '', epistemic_status=status, depends_on=tuple(refs))
-    await run_in_thread(ctx.unit_store.save, unit)
+    await run_in_thread(ctx.unit_store.save, unit, approval)
     node_type = 'constraint' if kind == 'constraint' else 'assumption'
     ctx.provenance.ensure_node(node_type, 'cognitive_units', unit.unit_id, project, unit.session_id)
     return {'kind': kind, 'unit_id': unit.unit_id, 'epistemic_status': status}

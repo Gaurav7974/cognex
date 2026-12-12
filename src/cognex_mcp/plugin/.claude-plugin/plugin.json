@@ -1,0 +1,9 @@
+{
+  "name": "cognex",
+  "version": "0.3.0",
+  "description": "Resume local project memory and checkpoint source IDs before compaction.",
+  "license": "MIT",
+  "author": {
+    "name": "Gaurav Singh"
+  }
+}

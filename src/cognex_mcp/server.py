@@ -3,22 +3,24 @@ import asyncio
 import importlib.metadata
 import json
 import logging
+import os
 import re
+import sqlite3
 import sys
+from pathlib import Path
 from typing import Optional
 
-from mcp.server import Server
-from mcp.server.stdio import stdio_server
-from mcp.server.models import InitializationOptions
-from mcp.server.lowlevel import NotificationOptions
-from mcp import types
 from jsonschema import Draft202012Validator
-
-from cognex_mcp.sanitizer import sanitize_project
-from cognex_mcp.tools.recall_tools import encode, memory_stats
+from mcp import types
+from mcp.server import Server
+from mcp.server.lowlevel import NotificationOptions
+from mcp.server.models import InitializationOptions
+from mcp.server.stdio import stdio_server
 
 from cognex_mcp.context import CognexContext
-from cognex_mcp.tools import list_all_tools, handle_tool_call
+from cognex_mcp.sanitizer import sanitize_project
+from cognex_mcp.tools import handle_tool_call, list_all_tools
+from cognex_mcp.tools.recall_tools import encode, memory_stats
 
 logger = logging.getLogger("cognex-mcp")
 
@@ -374,9 +376,9 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="Cognex Engine MCP Server")
     parser.add_argument("--db-path", default=None, help="Path to database file")
-    parser.add_argument("--project", default="default", help="Default project name")
+    parser.add_argument("--project", default=None, help="Default project name")
     parser.add_argument("--name", default="cognex-engine", help="Server name")
-    parser.add_argument("command", nargs="?", choices=["doctor", "hook", "dream", "review", "restore"])
+    parser.add_argument("command", nargs="?", choices=["doctor", "hook", "dream", "review", "restore", "export", "plugin-path"])
     parser.add_argument("--operations", action="store_true", help="Include usage stats and maintenance")
     parser.add_argument("--host", choices=["claude", "codex", "gemini"])
     parser.add_argument("--approve", metavar="REVIEW_ID")
@@ -395,7 +397,36 @@ def main() -> None:
     parser.add_argument("--platform", default=None, help="Install for specific platform")
     parser.add_argument("--dry-run", action="store_true", help="Preview install without changes")
 
+    parser.add_argument("--all-projects", action="store_true", help="Apply or preview decay globally")
     args = parser.parse_args()
+    if args.command == "plugin-path":
+        print(Path(__file__).resolve().parent / "plugin")
+        return
+    if args.command == "export":
+        from cognex_mcp.export import export_project
+
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8")
+        if args.all_projects:
+            parser.error("Export requires a single --project")
+        try:
+            export_project(args.db_path, args.project, sys.stdout)
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            parser.error(str(exc))
+        return
+    if args.command == "hook" and not args.project:
+        args.project = os.environ.get("COGNEX_PROJECT")
+        if not args.project:
+            parser.error("Set COGNEX_PROJECT or pass --project for hooks")
+    decay = args.preview_decay is not None or args.apply_decay is not None
+    if decay:
+        if bool(args.project and args.project.strip()) == args.all_projects:
+            parser.error("Decay requires either --project NAME or --all-projects")
+        args.project = args.project or ""
+    elif args.all_projects:
+        parser.error("--all-projects requires a decay operation")
+    else:
+        args.project = args.project or "default"
 
     if args.debug:
         logging.getLogger().setLevel(logging.DEBUG)
@@ -426,12 +457,12 @@ def main() -> None:
         try:
             if preview:
                 store = ctx.engine.store
-                changes = store.preview_decay(factor, OutcomeFeedback.compute_uniqueness_modifiers(store))
+                changes = store.preview_decay(factor, OutcomeFeedback.compute_uniqueness_modifiers(store, args.project), args.project)
                 for change in changes:
                     change.pop("delete", None)
                 print(json.dumps(changes, indent=2))
             else:
-                print(json.dumps({"demoted": ctx.engine.decay_memories(factor)}))
+                print(json.dumps({"demoted": ctx.engine.decay_memories(factor, args.project)}))
         finally:
             CognexContext.reset_instance()
         return

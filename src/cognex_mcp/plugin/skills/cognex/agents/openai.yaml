@@ -1,0 +1,4 @@
+interface:
+  display_name: "Cognex"
+  short_description: "Set up local project memory and resume coding work"
+  default_prompt: "Use $cognex to recover the last verified decision and next task for this project."

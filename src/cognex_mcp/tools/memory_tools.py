@@ -3,7 +3,8 @@ from typing import Any
 
 from cognex import MemoryType, MemoryScope
 from cognex_mcp.context import CognexContext
-from cognex_mcp.policy import _LOCAL_REVIEW, screen
+from cognex.review import Approval
+from cognex_mcp.policy import screen
 from cognex_mcp.sanitizer import (
     sanitize_content,
     sanitize_project,
@@ -60,7 +61,7 @@ async def memory_add(
     if supersedes and not project:
         raise ValueError("Corrections require an explicit project")
     project = project or ctx.engine.active_project or ctx.default_scope
-    reviewed = _approval is _LOCAL_REVIEW
+    reviewed = isinstance(_approval, Approval)
     if not reviewed:
         pending = screen(ctx, "memory_add", {
             "content": content, "context": context, "project": project, "supersedes": supersedes,
@@ -82,6 +83,7 @@ async def memory_add(
         valid_to=valid_to,
         origin=f"reviewed:{source}" if reviewed else source,
         trust=0.9 if reviewed else 0.5,
+        approval=_approval if reviewed else None,
     )
     node_type = "claim" if mem_type.value in {"fact", "decision", "lesson"} else "evidence"
     ctx.provenance.ensure_node(
@@ -91,6 +93,11 @@ async def memory_add(
         project=entry.project,
         session_id=ctx.engine.current_session or "",
     )
+
+    # Establish the first signed baseline on write. Later snapshots are explicit
+    # (handoff_create), and verification never advances the baseline.
+    if entry.project and ctx.integrity.latest_root(entry.project) is None:
+        ctx.integrity.compute_root(entry.project)
 
     result = {
         "id": entry.id,

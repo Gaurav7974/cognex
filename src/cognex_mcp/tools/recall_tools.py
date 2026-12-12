@@ -1,9 +1,11 @@
 from __future__ import annotations
 import json
 import re
+from collections import deque
 from datetime import datetime, timezone
 from itertools import zip_longest
 from typing import Any
+from cognex.evidence import search_evidence, term_coverage
 from cognex_mcp.context import CognexContext
 from cognex_mcp.sanitizer import sanitize_project, sanitize_query, sanitize_tags
 from cognex_mcp.tools.dispatcher import run_in_thread
@@ -24,6 +26,7 @@ async def recall(
     valid_at: str = "",
     known_at: str = "",
     max_tokens: int | None = None,
+    evidence: bool = False,
 ) -> dict[str, Any]:
     query = sanitize_query(query) if query else ""
     filters = filters or {}
@@ -37,6 +40,8 @@ async def recall(
         raise ValueError("Unknown recall kind")
     ctx = CognexContext.get_instance()
     project = project or ctx.engine.active_project or ctx.default_scope
+    if evidence and (not project or kind != "memory" or not query or source_id):
+        raise ValueError("Evidence search requires a project, kind=memory and a query without source_id")
     if resolve_current and (not source_id or kind != "memory"):
         raise ValueError("Resolving a citation requires kind=memory and source_id")
     if (valid_at or known_at) and (kind != "memory" or source_id):
@@ -63,11 +68,15 @@ async def recall(
 
         if kind in ("memory", "all"):
             if not type_filter or type_filter.lower() in {t.value for t in MemoryType}:
-                records["memory"] = await run_in_thread(
-                    ctx.engine.store.search, query=query, project=project, tags=tuple(tags),
+                options = dict(
+                    query=query, project=project, tags=tuple(tags),
                     memory_type=MemoryType(type_filter.lower()) if type_filter else None,
                     limit=limit, valid_at=valid_at, known_at=known_at,
                 )
+                if evidence:
+                    records["memory"] = await run_in_thread(search_evidence, ctx.engine.store, **options)
+                else:
+                    records["memory"] = await run_in_thread(ctx.engine.store.search, **options)
         if kind in ("unit", "all") and not tags:
             records["unit"] = await run_in_thread(
                 ctx.unit_store.search, query=query, project=project,
@@ -91,10 +100,13 @@ async def recall(
     response = render(detail)
     full_bytes = len(encode(response if detail == "full" else render("full")))
     hits = response[RESULT_KEYS[kind]]
+    if evidence:
+        # Reserve the longest coverage label before packing.
+        response["term_coverage"] = "ids_only" if detail == "ids" else "partial"
     if max_tokens is not None:
-        while hits and len(encode(response)) > 4 * max_tokens:
-            hits.pop()
-            response.update(count=len(hits), budget_limited=True)
+        _fit_budget(response, RESULT_KEYS[kind], query, 4 * max_tokens)
+    if evidence:
+        response["term_coverage"] = term_coverage(query, hits)
     ids = [hit["id"] for hit in hits if hit["kind"] == "memory"]
     await run_in_thread(_record_usage, ctx, project, full_bytes, len(encode(response)), ids)
     return response
@@ -102,6 +114,37 @@ async def recall(
 
 def encode(value: dict) -> bytes:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str).encode()
+
+
+def _fit_budget(response: dict, key: str, query: str, budget: int) -> None:
+    """Reserve a short passage per ranked hit, then expand in rank order."""
+    if len(encode(response)) <= budget:
+        return
+    hits = response[key]
+    response.update(count=0, budget_limited=True)
+    candidates = hits.copy()
+    hits.clear()
+    used = len(encode(response))
+    if used > budget:
+        raise ValueError("Recall metadata exceeds the requested budget")
+    for rank, hit in enumerate(candidates, 1):
+        short = hit
+        if "gist" in hit:
+            short = {**hit, "gist": _passage(hit["gist"], query, 40)}
+        # The empty array brackets are already counted. Charge commas and count digits.
+        cost = len(encode(short)) + int(rank > 1) + len(str(rank)) - len(str(rank - 1))
+        if used + cost > budget:
+            break
+        hits.append(short)
+        used += cost
+    response["count"] = len(hits)
+    for i, hit in enumerate(hits):
+        if hit is candidates[i]:
+            continue
+        extra = len(encode(candidates[i])) - len(encode(hit))
+        if used + extra <= budget:
+            hits[i] = candidates[i]
+            used += extra
 
 
 def _record_usage(ctx, project, full_bytes, returned_bytes, ids):
@@ -237,18 +280,34 @@ def _passage(text: str, query: str, width: int) -> str:
     if len(text) <= width:
         return text
     terms = {word.casefold() for word in re.findall(r"\w+", query)}
-    matches = [
-        m.start() for m in re.finditer(r"\w+", text) if m.group().casefold() in terms
-    ]
+    # Prefer coverage of distinct query terms over a run of one repeated word.
+    window = deque()
     start = 0
-    right = 0
-    best = 0
-    for left, offset in enumerate(matches):
-        while right < len(matches) and matches[right] < offset + width - 2:
-            right += 1
-        if right - left > best:
-            best = right - left
-            start = min(offset, len(text) - width + 1)
+    best = (0, 0)
+    counts = {}
+    for match in re.finditer(r"\w+", text):
+        word = match.group().casefold()
+        if word not in terms:
+            continue
+        window.append((match.start(), word))
+        counts[word] = counts.get(word, 0) + 1
+        while window:
+            first, term = window[0]
+            span = match.end() - first
+            if span <= width - 2 and counts[term] == 1:
+                break
+            counts[term] -= 1
+            if not counts[term]:
+                del counts[term]
+            window.popleft()
+        if not window:
+            continue
+        if (len(counts), -span) > best:
+            best = (len(counts), -span)
+            # Leave room for qualifiers such as "do not" before the match.
+            spare = width - 2 - span
+            start = max(0, first - min(spare, width // 3))
+            start = min(start, len(text) - width + 1)
     end = start + width - int(start > 0)
     if end < len(text):
         end -= 1

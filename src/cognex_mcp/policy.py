@@ -3,6 +3,7 @@ import re
 import uuid
 from datetime import datetime, timezone
 
+from cognex.review import Approval
 from cognex_mcp.context import CognexContext
 
 REPRODUCIBLE = re.compile(
@@ -49,22 +50,10 @@ async def approve(review_id: str):
     ctx = CognexContext.get_instance()
     with ctx.engine.store._connect() as conn, conn:
         row = conn.execute(
-            "UPDATE pending_writes SET reason = 'reviewing' "
-            "WHERE id = ? AND reason != 'reviewing' RETURNING payload", (review_id,)
+            "SELECT payload FROM pending_writes WHERE id = ?", (review_id,)
         ).fetchone()
     if not row:
         raise ValueError("No pending write with that ID")
     item = json.loads(row[0])
     handler = {"memory_add": memory_add, "note_reasoning": note_reasoning}[item["tool"]]
-    try:
-        result = await handler(**item["arguments"], _approval=_LOCAL_REVIEW)
-    except Exception:
-        with ctx.engine.store._connect() as conn, conn:
-            conn.execute("UPDATE pending_writes SET reason='retry' WHERE id=?", (review_id,))
-        raise
-    with ctx.engine.store._connect() as conn, conn:
-        conn.execute("DELETE FROM pending_writes WHERE id = ?", (review_id,))
-    return result
-
-
-_LOCAL_REVIEW = object()
+    return await handler(**item["arguments"], _approval=Approval(review_id, row[0]))

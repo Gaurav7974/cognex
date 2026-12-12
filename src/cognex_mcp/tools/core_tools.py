@@ -1,7 +1,6 @@
 
 from datetime import datetime, timezone
 from typing import Any
-from uuid import uuid4
 
 from cognex.maintenance import digest
 from cognex.models import SessionSnapshot
@@ -25,18 +24,10 @@ async def cognex_start_session(
     if _explicit:
         if not project:
             raise ValueError("Stateless sessions require a project")
-        handle = uuid4().hex
         memories = await run_in_thread(ctx.engine.retriever.get_session_context, project=project)
-        with ctx.engine.store._connect() as conn, conn:
-            conn.execute("BEGIN IMMEDIATE")
-            if ctx.engine.store.get_session(session_id):
-                raise ValueError("Session ID already used")
-            inserted = conn.execute(
-                "INSERT OR IGNORE INTO agent_sessions VALUES (?, ?, ?, ?)",
-                (handle, session_id, project, datetime.now(timezone.utc).isoformat()),
-            )
-            if not inserted.rowcount:
-                raise ValueError("Session ID already active")
+        handle = ctx.engine.store.reserve_session(
+            session_id, project, datetime.now(timezone.utc).isoformat()
+        )
     else:
         memories = await run_in_thread(
             ctx.engine.start_session, session_id=session_id, project=project
@@ -117,7 +108,7 @@ async def cognex_end_session(
         store = ctx.engine.store
         with store._connect() as conn, conn:
             row = conn.execute(
-                "DELETE FROM agent_sessions WHERE handle = ? RETURNING *", (session_handle,)
+                "SELECT * FROM agent_sessions WHERE handle = ?", (session_handle,)
             ).fetchone()
             if not row:
                 raise ValueError("Unknown or closed session handle")
@@ -127,7 +118,7 @@ async def cognex_end_session(
                 started_at=datetime.fromisoformat(row["started_at"]),
                 ended_at=datetime.now(timezone.utc), **fields,
             )
-            store.save_session(snapshot)
+            store.save_session(snapshot, handle=session_handle)
     else:
         snapshot = ctx.engine.end_session(**fields)
 

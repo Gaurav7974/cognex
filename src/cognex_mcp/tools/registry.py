@@ -96,7 +96,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "tags": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Tags",
+                    "description": "Optional tags. For a direct reply include reply-<parent memory ID>. Use speaker-<name> for the author.",
                 },
                 "context": {"type": "string", "description": "Additional context"},
             },
@@ -112,6 +112,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "query": {"type": "string", "default": ""},
                 "session_handle": {"type": "string", "minLength": 1},
                 "resolve_current": {"type": "boolean", "description": "Follow a memory citation to its latest version within one project."},
+                "evidence": {"type": "boolean", "default": False, "description": "For a multi-part question use kind=memory, query and project. Rank complementary sources and direct replies. Check term_coverage and verify citations before answering."},
                 "valid_at": {"type": "string", "description": "Effective time for memory search, ISO 8601."},
                 "known_at": {"type": "string", "description": "Recording cutoff for memory search, ISO 8601. Pair with valid_at to reconstruct past knowledge."},
                 "max_tokens": {"type": "integer", "minimum": 64, "description": "Estimated result budget using four UTF-8 bytes per token."},

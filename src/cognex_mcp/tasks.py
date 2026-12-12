@@ -13,6 +13,7 @@ from cognex_mcp.sanitizer import sanitize_project
 
 EXTENSION = "io.modelcontextprotocol/tasks"
 TTL = 3600000
+logger = logging.getLogger(__name__)
 
 
 class TaskRequest(types.RequestParams):
@@ -45,7 +46,7 @@ class Maintenance:
         now = datetime.now(timezone.utc)
         with self.store._connect() as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute("DELETE FROM maintenance_tasks WHERE created < ?",
+            conn.execute("DELETE FROM maintenance_tasks WHERE updated < ?",
                          ((now - timedelta(milliseconds=TTL)).isoformat(),))
             if conn.execute("SELECT 1 FROM maintenance_tasks WHERE state = 'working'").fetchone():
                 raise ValueError("Maintenance already running")
@@ -58,7 +59,16 @@ class Maintenance:
                 "createdAt": now.isoformat(), "lastUpdatedAt": now.isoformat(),
                 "ttlMs": TTL, "pollIntervalMs": 250}
 
+    async def _heartbeat(self, task_id):
+        # A crashed process loses the lease after TTL. A long live job keeps it.
+        while True:
+            await asyncio.sleep(TTL / 3000)
+            with self.store._connect() as conn, conn:
+                conn.execute("UPDATE maintenance_tasks SET updated=? WHERE id=? AND state='working'",
+                             (datetime.now(timezone.utc).isoformat(), task_id))
+
     async def run(self, task_id, action, project):
+        heartbeat = asyncio.create_task(self._heartbeat(task_id))
         try:
             if action == "reindex":
                 result = await asyncio.to_thread(reindex, self.store)
@@ -66,9 +76,12 @@ class Maintenance:
                 result = await asyncio.to_thread(consolidate, self.store, project, force=True)
             error = False
         except Exception:
-            logging.exception("Maintenance task failed")
+            logger.exception("Maintenance task failed")
             result = {"error": "Maintenance failed"}
             error = True
+        finally:
+            heartbeat.cancel()
+            await asyncio.gather(heartbeat, return_exceptions=True)
         response = {"content": [{"type": "text", "text": json.dumps(result)}],
                     "isError": error, "resultType": "complete"}
         with self.store._connect() as conn, conn:
@@ -82,13 +95,14 @@ class Maintenance:
         require_tasks(request)
         with self.store._connect() as conn, conn:
             row = conn.execute("SELECT * FROM maintenance_tasks WHERE id=?", (params.task_id,)).fetchone()
-            if not row or datetime.fromisoformat(row["created"]) + timedelta(milliseconds=TTL) <= datetime.now(timezone.utc):
+            if not row or (row["state"] != "working" and
+                           datetime.fromisoformat(row["updated"]) + timedelta(milliseconds=TTL)
+                           <= datetime.now(timezone.utc)):
                 raise MCPError(-32602, "Unknown or expired task")
             if request.method == "tasks/cancel":
-                conn.execute(
-                    "UPDATE maintenance_tasks SET state='cancelled', updated=? WHERE id=? AND state='working'",
-                    (datetime.now(timezone.utc).isoformat(), params.task_id),
-                )
+                if row["state"] == "working":
+                    # Cancelling an asyncio task would leave the SQLite thread running.
+                    raise MCPError(-32602, "Maintenance has started and cannot be cancelled")
                 return {"resultType": "complete"}
             if request.method == "tasks/update":
                 return {"resultType": "complete"}
