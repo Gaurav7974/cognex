@@ -89,55 +89,6 @@ class MemoryStore:
             """)
 
 
-            try:
-                conn.execute("""
-                    CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts
-                    USING fts5(
-                        content, context, type, project, tags,
-                        content='memories',
-                        content_rowid='rowid'
-                    )
-                """)
-
-
-                fts_count = conn.execute(
-                    "SELECT COUNT(*) FROM memories_fts"
-                ).fetchone()[0]
-                if fts_count == 0:
-                    conn.execute("""
-                        INSERT OR IGNORE INTO memories_fts
-                            (rowid, content, context, type, project, tags)
-                        SELECT rowid, content, context, type, project, tags
-                        FROM   memories
-                    """)
-
-
-                conn.execute("""
-                    CREATE TRIGGER IF NOT EXISTS memories_fts_insert
-                    AFTER INSERT ON memories BEGIN
-                        INSERT INTO memories_fts(rowid, content, context, type, project, tags)
-                        VALUES (new.rowid, new.content, new.context, new.type,
-                                new.project, new.tags);
-                    END
-                """)
-                conn.execute("""
-                    CREATE TRIGGER IF NOT EXISTS memories_fts_update
-                    AFTER UPDATE ON memories BEGIN
-                        UPDATE memories_fts
-                        SET    content=new.content, context=new.context,
-                               type=new.type, project=new.project, tags=new.tags
-                        WHERE  rowid=old.rowid;
-                    END
-                """)
-                conn.execute("""
-                    CREATE TRIGGER IF NOT EXISTS memories_fts_delete
-                    AFTER DELETE ON memories BEGIN
-                        DELETE FROM memories_fts WHERE rowid=old.rowid;
-                    END
-                """)
-            except Exception:
-                pass
-
             run_migrations(conn)
             conn.commit()
 
@@ -298,15 +249,32 @@ class MemoryStore:
         except sqlite3.OperationalError:
             return False
 
-    def save(self, memory: MemoryEntry, session_id: str = "") -> MemoryEntry:
+    def save(self, memory: MemoryEntry, session_id: str = "", supersedes: str = "") -> MemoryEntry:
         content_hash = hashlib.sha256(memory.content.encode()).hexdigest()[:16]
 
-        with self._connect() as conn:
+        with self._connect() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
             existing = execute_with_retry(
                 conn,
-                "SELECT id FROM memories WHERE content_hash = ? AND project = ? LIMIT 1",
+                "SELECT id FROM memories WHERE content_hash = ? AND project = ? AND superseded_by IS NULL LIMIT 1",
                 (content_hash, memory.project),
             ).fetchone()
+
+            if supersedes:
+                previous = conn.execute(
+                    "SELECT superseded_by FROM memories WHERE id = ? AND project = ?",
+                    (supersedes, memory.project),
+                ).fetchone()
+                if not previous:
+                    raise ValueError("Original memory not found in this project")
+                replacement = existing["id"] if existing else memory.id
+                if previous["superseded_by"] and previous["superseded_by"] != replacement:
+                    raise ValueError("Memory already corrected. Recall the current version first.")
+                if replacement != supersedes:
+                    conn.execute(
+                        "UPDATE memories SET superseded_by = ? WHERE id = ?",
+                        (replacement, supersedes),
+                    )
 
             if existing:
                 row = conn.execute(
@@ -341,10 +309,12 @@ class MemoryStore:
             )
             self._save_tags(conn, memory.id, memory.tags)
             self._save_chunks(conn, memory.id, memory.content)
-            self._save_embedding(conn, memory.id, memory.content)
             if session_id:
                 self._log_access(conn, session_id, memory.id)
             conn.commit()
+
+            with conn:
+                self._save_embedding(conn, memory.id, memory.content)
 
         return memory
 
@@ -352,26 +322,27 @@ class MemoryStore:
         if not memories:
             return 0
 
-        with self._connect() as conn:
+        with self._connect() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
             # Load existing hashes for the relevant projects in one query.
             projects = list({m.project for m in memories})
             placeholders = ",".join("?" * len(projects))
-            existing_hashes: set[str] = set()
+            existing_hashes: set[tuple[str, str]] = set()
             if projects:
                 rows = conn.execute(
-                    f"SELECT content_hash FROM memories WHERE project IN ({placeholders})",
+                    f"SELECT project, content_hash FROM memories WHERE superseded_by IS NULL AND project IN ({placeholders})",
                     projects,
                 ).fetchall()
-                existing_hashes = {r[0] for r in rows}
+                existing_hashes = {(r[0], r[1]) for r in rows}
 
             to_insert: list[tuple] = []
             tag_rows: list[tuple[str, str]] = []
 
             for m in memories:
                 content_hash = hashlib.sha256(m.content.encode()).hexdigest()[:16]
-                if content_hash in existing_hashes:
+                if (m.project, content_hash) in existing_hashes:
                     continue
-                existing_hashes.add(content_hash)
+                existing_hashes.add((m.project, content_hash))
                 to_insert.append((
                     m.id,
                     m.type.value,
@@ -411,162 +382,22 @@ class MemoryStore:
                         pass  # memory_tags not yet migrated
                 for item in to_insert:
                     self._save_chunks(conn, item[0], item[3])
-                self._save_embeddings_bulk(conn, to_insert)
                 conn.commit()
+                with conn:
+                    self._save_embeddings_bulk(conn, to_insert)
 
         return len(to_insert)
 
     def save_many_bulk(self, memories: list[MemoryEntry]) -> int:
-        if not memories:
-            return 0
+        return self.save_many(memories)
 
+    def lookup(self, memory_id: str, project: str = "") -> MemoryEntry | None:
         with self._connect() as conn:
-            fts_available = self._fts5_available(conn)
-
-            if not fts_available:
-                return self.save_many(memories)
-
-
-            conn.execute("DROP TRIGGER IF EXISTS memories_fts_insert")
-            conn.execute("DROP TRIGGER IF EXISTS memories_fts_update")
-            conn.execute("DROP TRIGGER IF EXISTS memories_fts_delete")
-            chunks_fts = self._chunks_fts5_available(conn)
-            if chunks_fts:
-                conn.execute("DROP TRIGGER IF EXISTS chunks_fts_insert")
-                conn.execute("DROP TRIGGER IF EXISTS chunks_fts_update")
-                conn.execute("DROP TRIGGER IF EXISTS chunks_fts_delete")
-
-
-            projects = list({m.project for m in memories})
-            placeholders = ",".join("?" * len(projects))
-            existing_hashes: set[str] = set()
-            if projects:
-                rows = conn.execute(
-                    f"SELECT content_hash FROM memories WHERE project IN ({placeholders})",
-                    projects,
-                ).fetchall()
-                existing_hashes = {r[0] for r in rows}
-
-            to_insert: list[tuple] = []
-            tag_rows: list[tuple[str, str]] = []
-            for m in memories:
-                content_hash = hashlib.sha256(m.content.encode()).hexdigest()[:16]
-                if content_hash in existing_hashes:
-                    continue
-                existing_hashes.add(content_hash)
-                to_insert.append((
-                    m.id,
-                    m.type.value,
-                    m.scope.value,
-                    m.content,
-                    m.context,
-                    m.relevance_score,
-                    m.created_at.isoformat(),
-                    m.last_accessed.isoformat() if m.last_accessed else None,
-                    m.access_count,
-                    m.project,
-                    json.dumps(list(m.tags)),
-                    content_hash,
-                    self._make_gist(m.content),
-                ))
-                for tag in m.tags:
-                    tag_rows.append((m.id, tag))
-
-            if to_insert:
-                conn.executemany(
-                    """
-                    INSERT INTO memories
-                    (id, type, scope, content, context, relevance_score,
-                     created_at, last_accessed, access_count, project, tags,
-                     content_hash, gist)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    to_insert,
-                )
-                if tag_rows:
-                    try:
-                        conn.executemany(
-                            "INSERT OR IGNORE INTO memory_tags (memory_id, tag) VALUES (?, ?)",
-                            tag_rows,
-                        )
-                    except sqlite3.OperationalError:
-                        pass
-                for item in to_insert:
-                    self._save_chunks(conn, item[0], item[3])
-
-                self._save_embeddings_bulk(conn, to_insert)
-
-
-                try:
-                    conn.execute(
-                        "INSERT INTO memories_fts(memories_fts) VALUES('rebuild')"
-                    )
-                except Exception:
-                    pass
-                if chunks_fts:
-                    try:
-                        conn.execute(
-                            "INSERT INTO memory_chunks_fts(memory_chunks_fts) VALUES('rebuild')"
-                        )
-                    except Exception:
-                        pass
-
-                conn.commit()
-
-
-            try:
-                conn.execute("""
-                    CREATE TRIGGER IF NOT EXISTS memories_fts_insert
-                    AFTER INSERT ON memories BEGIN
-                        INSERT INTO memories_fts(rowid, content, context, type, project, tags)
-                        VALUES (new.rowid, new.content, new.context, new.type,
-                                new.project, new.tags);
-                    END
-                """)
-                conn.execute("""
-                    CREATE TRIGGER IF NOT EXISTS memories_fts_update
-                    AFTER UPDATE ON memories BEGIN
-                        UPDATE memories_fts
-                        SET    content=new.content, context=new.context,
-                               type=new.type, project=new.project, tags=new.tags
-                        WHERE  rowid=old.rowid;
-                    END
-                """)
-                conn.execute("""
-                    CREATE TRIGGER IF NOT EXISTS memories_fts_delete
-                    AFTER DELETE ON memories BEGIN
-                        DELETE FROM memories_fts WHERE rowid=old.rowid;
-                    END
-                """)
-            except Exception:
-                pass
-            if chunks_fts:
-                try:
-                    conn.execute("""
-                        CREATE TRIGGER IF NOT EXISTS chunks_fts_insert
-                        AFTER INSERT ON memory_chunks BEGIN
-                            INSERT INTO memory_chunks_fts(rowid, text)
-                            VALUES (new.rowid, new.text);
-                        END
-                    """)
-                    conn.execute("""
-                        CREATE TRIGGER IF NOT EXISTS chunks_fts_delete
-                        AFTER DELETE ON memory_chunks BEGIN
-                            DELETE FROM memory_chunks_fts WHERE rowid = old.rowid;
-                        END
-                    """)
-                    conn.execute("""
-                        CREATE TRIGGER IF NOT EXISTS chunks_fts_update
-                        AFTER UPDATE ON memory_chunks BEGIN
-                            DELETE FROM memory_chunks_fts WHERE rowid = old.rowid;
-                            INSERT INTO memory_chunks_fts(rowid, text)
-                            VALUES (new.rowid, new.text);
-                        END
-                    """)
-                except Exception:
-                    pass
-
-        return len(to_insert)
+            sql = "SELECT * FROM memories WHERE id = ?"
+            if project:
+                sql += " AND project = ?"
+            row = conn.execute(sql, (memory_id, project) if project else (memory_id,)).fetchone()
+            return self._row_to_memory(row) if row else None
 
     def get(self, memory_id: str, session_id: str = "") -> MemoryEntry | None:
         with self._connect() as conn:
@@ -737,12 +568,9 @@ class MemoryStore:
             return " AND ".join(conditions)
 
     def _escape_fts5_query(self, query: str) -> str:
-        for char in ['"', "'", "(", ")", "*", "-", "+", ":", "^", "{", "}", "[", "]"]:
-            query = query.replace(char, " ")
-        words = query.split()
-        if not words:
-            return '""'
-        return " OR ".join(f"{w}*" for w in words if w)
+        words = re.findall(r"\w+", query)
+        return " OR ".join(f'"{word}"*' for word in words) or '""'
+
 
     def _search_chunks_fts5(
         self,
@@ -757,7 +585,7 @@ class MemoryStore:
         boost_project: str,
         recency_days: int,
     ) -> list[MemoryEntry]:
-        conditions: list[str] = []
+        conditions: list[str] = ["m.superseded_by IS NULL"]
         params: list = []
 
         if memory_type:
@@ -834,10 +662,8 @@ class MemoryStore:
             LIMIT  ?
         """
         all_params = (
-            [fts_query] + params
-            + [fts_query] + params
-            + project_boost_params
-            + recency_boost_params
+            project_boost_params + recency_boost_params
+            + [fts_query] + params + [fts_query] + params
             + [limit]
         )
         rows = conn.execute(sql, all_params).fetchall()
@@ -857,7 +683,7 @@ class MemoryStore:
         recency_days: int,
     ) -> list[MemoryEntry]:
         try:
-            conditions: list[str] = []
+            conditions: list[str] = ["m.superseded_by IS NULL"]
             params: list = []
 
             if memory_type:
@@ -919,9 +745,8 @@ class MemoryStore:
                 LIMIT  ?
             """
             all_params = (
-                [fts_query]
-                + project_boost_params
-                + recency_boost_params
+                project_boost_params + recency_boost_params
+                + [fts_query]
                 + params
                 + [limit]
             )
@@ -947,7 +772,7 @@ class MemoryStore:
         boost_project: str,
         recency_days: int,
     ) -> list[MemoryEntry]:
-        conditions: list[str] = []
+        conditions: list[str] = ["superseded_by IS NULL"]
         params: list = []
 
         if memory_type:
@@ -993,6 +818,20 @@ class MemoryStore:
     def get_by_type(self, mtype: MemoryType, limit: int = 50) -> list[MemoryEntry]:
         return self.search(memory_type=mtype, limit=limit)
 
+
+    def preview_decay(self, factor: float, modifiers: dict[str, float]) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT id, project, relevance_score FROM memories ORDER BY id")
+            changes = []
+            for row in rows:
+                score = row["relevance_score"]
+                projected = score * (factor * modifiers.get(row["id"], 1.0)) if score > 0.01 else score
+                if projected != score or projected < 0.01:
+                    changes.append({
+                        "id": row["id"], "project": row["project"], "before": score,
+                        "after": projected, "delete": projected < 0.01,
+                    })
+            return changes
 
     def decay_all(
         self,
@@ -1117,9 +956,11 @@ class MemoryStore:
 
         with self._connect() as conn:
             try:
-                rows = conn.execute(
-                    "SELECT memory_id, embedding FROM memory_embeddings"
-                ).fetchall()
+                sql = ("SELECT e.memory_id, e.embedding FROM memory_embeddings e "
+                       "JOIN memories m ON m.id = e.memory_id WHERE m.superseded_by IS NULL")
+                if project:
+                    sql += " AND m.project = ?"
+                rows = conn.execute(sql, (project,) if project else ()).fetchall()
             except sqlite3.OperationalError:
                 return []
 
@@ -1141,7 +982,7 @@ class MemoryStore:
 
         # Sort by similarity descending.
         candidates.sort(key=lambda x: x[0], reverse=True)
-        top = candidates[:limit * 3]  # over-fetch to account for project filter
+        top = candidates[:max(0, limit)]
 
         results: list[tuple[float, MemoryEntry]] = []
         with self._connect() as conn:
@@ -1155,8 +996,6 @@ class MemoryStore:
                 if project and mem.project != project:
                     continue
                 results.append((score, mem))
-                if len(results) >= limit:
-                    break
 
         return results
 
@@ -1259,4 +1098,5 @@ class MemoryStore:
             project=row["project"] or "",
             tags=tuple(json.loads(row["tags"])),
             gist=MemoryStore._safe_get_row(row, "gist", ""),
+            superseded_by=MemoryStore._safe_get_row(row, "superseded_by", ""),
         )

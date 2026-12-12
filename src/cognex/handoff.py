@@ -44,8 +44,14 @@ class HandoffStore:
             manifest['epistemic'] = {'counts': counts, 'top': top}
             qs = conn.execute("SELECT question_id, content FROM open_questions WHERE project = ? AND status = 'open' ORDER BY created_at DESC LIMIT 12", (project,)).fetchall()
             manifest['open_questions'] = [{'id': r['question_id'], 'q': _line(r['content'])} for r in qs]
-            decisions = conn.execute('SELECT id, reasoning FROM decisions WHERE project = ? ORDER BY timestamp DESC LIMIT 12', (project,)).fetchall()
-            manifest['recent_decisions'] = [{'id': r['id'], 'gist': _line(r['reasoning'])} for r in decisions]
+            decisions = conn.execute('SELECT id, reasoning, alternatives, tool_used FROM decisions WHERE project = ? ORDER BY timestamp DESC LIMIT 12', (project,)).fetchall()
+            for decision in decisions:
+                gist = decision['reasoning']
+                if decision['tool_used'] == 'note_reasoning':
+                    rejected = json.loads(decision['alternatives'] or '[]')
+                    if rejected:
+                        gist = 'Rejected ' + ', '.join(rejected)
+                manifest['recent_decisions'].append({'id': decision['id'], 'gist': _line(gist)})
             alts = conn.execute("\n                SELECT n.node_id, n.ref_id, e.rationale\n                FROM provenance_nodes n\n                JOIN provenance_edges e ON e.from_node = n.node_id\n                WHERE n.project = ? AND n.node_type = 'alternative'\n                ORDER BY n.created_at DESC LIMIT 20\n                ", (project,)).fetchall()
             manifest['counterfactuals'] = [{'id': r['node_id'], 'ref': r['ref_id'], 'reason': _line(r['rationale'])} for r in alts]
             if prior_baseline:
@@ -67,7 +73,7 @@ class HandoffStore:
         if not verified:
             return {'status': 'failed', 'reason': 'manifest signature invalid'}
         stale = self._stale_units(manifest.get('project', ''))
-        return {'status': 'ready', 'signature_valid': True, 'project': manifest.get('project', ''), 'goal_stack': manifest.get('goal_stack', []), 'in_flight_ops': manifest.get('in_flight_ops', []), 'must_not_revisit': manifest.get('counterfactuals', []), 'open_questions': manifest.get('open_questions', []), 'stale_units': stale, 'merkle_root': manifest.get('merkle_root', ''), 'baseline_marker': manifest.get('baseline_marker', ''), 'deltas': manifest.get('deltas', [])}
+        return {'status': 'ready', 'signature_valid': True, 'project': manifest.get('project', ''), 'notes': manifest.get('notes', ''), 'recent_decisions': manifest.get('recent_decisions', []), 'constraints': manifest.get('constraints', []), 'epistemic': manifest.get('epistemic', {}), 'goal_stack': manifest.get('goal_stack', []), 'in_flight_ops': manifest.get('in_flight_ops', []), 'must_not_revisit': manifest.get('counterfactuals', []), 'open_questions': manifest.get('open_questions', []), 'stale_units': stale, 'merkle_root': manifest.get('merkle_root', ''), 'baseline_marker': manifest.get('baseline_marker', ''), 'deltas': manifest.get('deltas', [])}
 
     def _latest_audit_marker(self, project: str) -> str:
         with self._pool.get_connection() as conn:
@@ -80,7 +86,7 @@ class HandoffStore:
             return []
         since = row['created_at']
         units = conn.execute('SELECT unit_id, content, epistemic_status FROM cognitive_units WHERE project = ? AND created_at > ? ORDER BY created_at DESC LIMIT 30', (project, since)).fetchall()
-        memories = conn.execute('SELECT id, gist FROM memories WHERE project = ? AND created_at > ? ORDER BY created_at DESC LIMIT 30', (project, since)).fetchall()
+        memories = conn.execute('SELECT id, gist FROM memories WHERE project = ? AND superseded_by IS NULL AND created_at > ? ORDER BY created_at DESC LIMIT 30', (project, since)).fetchall()
         return ([{'kind': 'unit', 'id': r['unit_id'], 'gist': _line(r['content']), 'status': r['epistemic_status']} for r in units] + [{'kind': 'memory', 'id': r['id'], 'gist': _line(r['gist'])} for r in memories])[:40]
 
     def _stale_units(self, project: str) -> list[dict[str, str]]:

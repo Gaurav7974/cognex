@@ -25,6 +25,7 @@ async def memory_add(
     project: str = "",
     tags: list[str] | None = None,
     context: str = "",
+    supersedes: str = "",
 ) -> dict[str, Any]:
     # Sanitize inputs — pass memory_type for per-type length limits (P0.1)
     content = sanitize_content(content, memory_type=memory_type)
@@ -49,6 +50,9 @@ async def memory_add(
     except KeyError:
         mem_scope = MemoryScope.PRIVATE
 
+    if supersedes and not project:
+        raise ValueError("Corrections require an explicit project")
+    project = project or ctx.engine.active_project
     entry = ctx.engine.add_memory(
         content=content,
         memory_type=mem_type,
@@ -56,6 +60,7 @@ async def memory_add(
         project=project,
         tags=tags_tuple,
         context=context,
+        supersedes=supersedes,
     )
     node_type = "claim" if mem_type.value in {"fact", "decision", "lesson"} else "evidence"
     ctx.provenance.ensure_node(

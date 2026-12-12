@@ -56,11 +56,6 @@ _PROMPT_DEFS: list[types.Prompt] = [
         ],
     ),
     types.Prompt(
-        name="export-brain",
-        description="Export all memories and decisions as a portable bundle",
-        arguments=[],
-    ),
-    types.Prompt(
         name="what-do-you-know",
         description="Show everything Cognex remembers about the current project and preferences",
         arguments=[
@@ -86,13 +81,13 @@ def _build_prompt_text(name: str, args: dict) -> str:
     """Return the instruction text for a prompt, with sanitised interpolations."""
     project      = _safe(args.get("project", ""))
     topic        = _safe(args.get("topic", ""))
-    manifest_json = _safe(args.get("manifest_json", ""))
+    manifest_json = args.get("manifest_json", "")
 
     if name == "start-session":
         return (
             "Please start a new Cognex session now.\n"
             f'1. Call cognex_start_session with a unique session_id and project="{project}"\n'
-            f'2. Call recall with query="current work preferences decisions" and project="{project}"\n'
+            f'2. Call recall with query="current work preferences decisions" and filters.project="{project}"\n'
             "3. Use note_reasoning at decision points for decisions, assumptions, constraints, and questions\n"
             "4. Tell me what context you loaded so I know what you remember"
         )
@@ -109,33 +104,22 @@ def _build_prompt_text(name: str, args: dict) -> str:
             "Please resume work from this Cognex handoff manifest.\n"
             f"1. Call handoff_resume with manifest_json={manifest_json!r}\n"
             "2. Review the goal stack, must-not-revisit counterfactuals, open questions, and stale units\n"
-            "3. Pull details on demand with recall and provenance_trace — do not eagerly load full content\n"
+            "3. Pull details on demand with recall — do not eagerly load full content\n"
             "4. Continue by calling note_reasoning at new decision points"
-        )
-    if name == "export-brain":
-        return (
-            "Please export my entire Cognex brain now.\n"
-            "1. Call cognex_report to show current stats\n"
-            "2. Call teleport_create_bundle to create a portable export\n"
-            "3. Display the bundle JSON so I can save it\n"
-            "4. Tell me how to import it on another machine"
         )
     if name == "what-do-you-know":
         query = topic or "preferences decisions patterns"
         return (
             "Please show me everything Cognex has stored about me.\n"
             f'1. Call recall with query="{query}" and kind="all"\n'
-            "2. Call trust_query to show tool approval patterns\n"
-            "3. Call cognex_report for overall stats\n"
-            "4. Organise the results into categories: preferences, decisions, patterns, facts"
+            "2. Organise the results into categories: preferences, decisions, patterns, facts"
         )
     if name == "daily-standup":
         return (
             "Please give me a daily standup summary from Cognex.\n"
             '1. Call recall with query="yesterday recent completed" and kind="all"\n'
             '2. Call recall with query="recent decisions" and kind="decision"\n'
-            "3. Call cognex_report for session stats\n"
-            "4. Format as: What was done | What decisions were made | What to focus on next"
+            "3. Format as: What was done | What decisions were made | What to focus on next"
         )
     # Should never reach here — caller validates the name first.
     raise AssertionError(f"unhandled prompt name: {name!r}")
@@ -305,6 +289,9 @@ def main() -> None:
     mode.add_argument("--install", action="store_true", help="Auto-install config for all detected AI tools")
     mode.add_argument("--status", action="store_true", help="Show status (memories, decisions, trust, platforms)")
 
+    mode.add_argument("--preview-decay", type=float, metavar="FACTOR")
+    mode.add_argument("--apply-decay", type=float, metavar="FACTOR")
+
     parser.add_argument("--platform", default=None, help="Install for specific platform")
     parser.add_argument("--dry-run", action="store_true", help="Preview install without changes")
 
@@ -316,6 +303,25 @@ def main() -> None:
     if args.install:
         from cognex_mcp.installer import run_install
         run_install(platform=args.platform, dry_run=args.dry_run)
+        return
+
+    if args.preview_decay is not None or args.apply_decay is not None:
+        from cognex.feedback import OutcomeFeedback
+
+        preview = args.preview_decay is not None
+        factor = args.preview_decay if preview else args.apply_decay
+        if not 0 <= factor <= 1:
+            parser.error("decay factor must be between 0 and 1")
+        ctx = CognexContext.get_instance(db_path=args.db_path)
+        try:
+            if preview:
+                store = ctx.engine.store
+                changes = store.preview_decay(factor, OutcomeFeedback.compute_uniqueness_modifiers(store))
+                print(json.dumps(changes, indent=2))
+            else:
+                print(json.dumps({"removed": ctx.engine.decay_memories(factor)}))
+        finally:
+            CognexContext.reset_instance()
         return
 
     if args.status:

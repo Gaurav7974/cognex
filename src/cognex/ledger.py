@@ -146,9 +146,9 @@ class DecisionLedger:
             params: list = []
             for word in words:
                 conditions.append(
-                    "(context LIKE ? OR reasoning LIKE ? OR tool_used LIKE ?)"
+                    "(context LIKE ? OR reasoning LIKE ? OR tool_used LIKE ? OR alternatives LIKE ?)"
                 )
-                params.extend([f"%{word}%", f"%{word}%", f"%{word}%"])
+                params.extend([f"%{word}%"] * 4)
             where = " AND ".join(conditions) if conditions else "1=1"
             if project:
                 where += " AND project = ?"

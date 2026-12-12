@@ -7,6 +7,12 @@ src_path = Path(__file__).resolve().parents[3] / 'src'
 sys.path.insert(0, str(src_path))
 from cognex.models import StateUnit
 from cognex_mcp.context import CognexContext
+from cognex_mcp.tools.ledger_tools import ledger_record
+from cognex_mcp.tools.state_tools import integrity_verify
+from cognex_mcp.tools.state_tools import provenance_link
+from cognex_mcp.tools.state_tools import provenance_trace
+from cognex_mcp.tools.unit_tools import unit_commit
+from cognex_mcp.tools.unit_tools import unit_mark_overridden
 from cognex_mcp.tools.dispatcher import handle_tool_call
 
 @pytest.fixture(autouse=True)
@@ -18,19 +24,19 @@ def fresh_context(tmp_path):
 
 @pytest.mark.asyncio
 async def test_provenance_round_trip_and_cycle_prevention():
-    first = await handle_tool_call('unit_commit', {'content': 'Use SQLite as the local state store', 'project': 'test-project'})
-    second = await handle_tool_call('unit_commit', {'content': 'Keep migrations append-only', 'project': 'test-project'})
-    link = await handle_tool_call('provenance_link', {'from_ref': first['unit_id'], 'to_ref': second['unit_id'], 'edge_type': 'derived_from', 'rationale': 'migration policy follows the local store decision'})
+    first = await unit_commit(content='Use SQLite as the local state store', project='test-project')
+    second = await unit_commit(content='Keep migrations append-only', project='test-project')
+    link = await provenance_link(from_ref=first['unit_id'], to_ref=second['unit_id'], edge_type='derived_from', rationale='migration policy follows the local store decision')
     assert link['edge_type'] == 'derived_from'
-    trace = await handle_tool_call('provenance_trace', {'node_or_ref_id': second['unit_id'], 'direction': 'origins', 'depth': 2})
+    trace = await provenance_trace(node_or_ref_id=second['unit_id'], direction='origins', depth=2)
     assert trace['found'] is True
     assert trace['tree']['children'][0]['ref'].endswith(first['unit_id'])
     with pytest.raises(ValueError, match='cycle'):
-        await handle_tool_call('provenance_link', {'from_ref': second['unit_id'], 'to_ref': first['unit_id'], 'edge_type': 'derived_from'})
+        await provenance_link(from_ref=second['unit_id'], to_ref=first['unit_id'], edge_type='derived_from')
 
 @pytest.mark.asyncio
 async def test_ledger_alternatives_create_counterfactual_nodes():
-    decision = await handle_tool_call('ledger_record', {'tool_used': 'sqlite', 'alternatives': ['postgres', 'redis'], 'reasoning': 'single-file local persistence is enough', 'project': 'test-project'})
+    decision = await ledger_record(tool_used='sqlite', alternatives=['postgres', 'redis'], reasoning='single-file local persistence is enough', project='test-project')
     ctx = CognexContext.get_instance()
     with ctx.unit_store._connect() as conn:
         count = conn.execute("SELECT COUNT(*) FROM provenance_nodes WHERE node_type = 'alternative' AND ref_id LIKE ?", (f"{decision['decision_id']}:%",)).fetchone()[0]
@@ -40,9 +46,9 @@ async def test_ledger_alternatives_create_counterfactual_nodes():
 
 @pytest.mark.asyncio
 async def test_epistemic_downgrade_cascades_on_override():
-    base = await handle_tool_call('unit_commit', {'content': 'API contract is stable', 'project': 'test-project', 'epistemic_status': 'verified'})
-    dependent = await handle_tool_call('unit_commit', {'content': 'Client can rely on the stable API contract', 'project': 'test-project', 'epistemic_status': 'verified', 'depends_on': [base['unit_id']]})
-    await handle_tool_call('unit_mark_overridden', {'unit_id': base['unit_id']})
+    base = await unit_commit(content='API contract is stable', project='test-project', epistemic_status='verified')
+    dependent = await unit_commit(content='Client can rely on the stable API contract', project='test-project', epistemic_status='verified', depends_on=[base['unit_id']])
+    await unit_mark_overridden(unit_id=base['unit_id'])
     ctx = CognexContext.get_instance()
     dep = ctx.unit_store.get(dependent['unit_id'])
     deltas = ctx.unit_store.get_deltas(dependent['unit_id'])
@@ -53,10 +59,10 @@ async def test_epistemic_downgrade_cascades_on_override():
 @pytest.mark.asyncio
 async def test_integrity_signature_and_ref_failure_for_missing_record():
     await handle_tool_call('memory_add', {'content': 'Merkle roots are signed', 'project': 'test-project'})
-    ok = await handle_tool_call('integrity_verify', {'project': 'test-project'})
+    ok = await integrity_verify(project='test-project')
     assert ok['verified'] is True
     assert ok['signature_valid'] is True
-    missing = await handle_tool_call('integrity_verify', {'project': 'test-project', 'ref_ids': ['does-not-exist']})
+    missing = await integrity_verify(project='test-project', ref_ids=['does-not-exist'])
     assert missing['verified'] is False
 
 @pytest.mark.asyncio

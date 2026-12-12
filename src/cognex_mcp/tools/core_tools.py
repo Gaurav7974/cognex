@@ -3,6 +3,7 @@ from typing import Any
 
 from cognex_mcp.context import CognexContext
 from cognex_mcp.tools.dispatcher import run_in_thread
+from cognex_mcp.sanitizer import sanitize_project
 
 
 async def cognex_start_session(
@@ -13,6 +14,7 @@ async def cognex_start_session(
         raise ValueError("session_id is required")
 
     ctx = CognexContext.get_instance()
+    project = sanitize_project(project or ctx.configured_project)
     memories = await run_in_thread(
         ctx.engine.start_session, session_id=session_id, project=project
     )
@@ -36,10 +38,28 @@ async def cognex_start_session(
         "session_id": session_id,
         "project": project,
         "context_memories": [
-            {"id": m.id, "content": m.content, "type": m.type.value, "tags": list(m.tags)}
+            {"id": m.id, "content": m.content[:240], "truncated": len(m.content) > 240, "type": m.type.value, "tags": list(m.tags)}
             for m in memories
         ],
     }
+    if project:
+        recent = await run_in_thread(ctx.engine.store.get_sessions, project, 1)
+        if recent:
+            last = recent[0]
+            result["previous_session"] = {
+                "session_id": last.session_id,
+                "summary": last.summary[:1500],
+                "key_decisions": list(last.key_decisions[:10]),
+                "started_at": last.started_at.isoformat(),
+            }
+        with ctx.engine.store._connect() as conn:
+            questions = conn.execute(
+                "SELECT question_id, content FROM open_questions WHERE project = ? "
+                "AND status = 'open' ORDER BY created_at DESC LIMIT 10", (project,)
+            ).fetchall()
+        result["open_questions"] = [
+            {"id": row["question_id"], "content": row["content"][:240]} for row in questions
+        ]
     if arc_info:
         result["active_arc"] = arc_info
     return result
@@ -104,7 +124,7 @@ async def cognex_process_transcript(
     return {
         "extracted_count": result.count,
         "memories": [
-            {"id": m.id, "content": m.content, "type": m.type.value}
+            {"id": m.id, "content": m.content[:240], "truncated": len(m.content) > 240, "type": m.type.value}
             for m in result.memories
         ],
     }

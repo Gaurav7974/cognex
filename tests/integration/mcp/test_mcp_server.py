@@ -78,7 +78,7 @@ async def test_ledger_tools():
 
 async def test_all_tools_registered():
     from cognex_mcp.tools.registry import TOOL_DEFINITIONS
-    expected_tool_names = ['cognex_start_session', 'cognex_end_session', 'cognex_process_transcript', 'cognex_report', 'memory_add', 'recall', 'memory_decay', 'trust_check', 'trust_record', 'trust_query', 'trust_manage', 'ledger_record', 'ledger_outcome', 'teleport_create_bundle', 'teleport_rehydrate', 'handoff_create', 'integrity_verify', 'swarm_compile_intent']
+    expected_tool_names = ['cognex_start_session', 'cognex_end_session', 'memory_add', 'recall', 'note_reasoning', 'question_resolve', 'handoff_create', 'handoff_resume']
     registered_tool_names = [tool['name'] for tool in TOOL_DEFINITIONS]
     for tool_name in expected_tool_names:
         assert tool_name in registered_tool_names, f'Missing tool: {tool_name}'

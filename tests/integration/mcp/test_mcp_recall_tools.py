@@ -4,6 +4,12 @@ from pathlib import Path
 src_path = Path(__file__).resolve().parents[3] / 'src'
 sys.path.insert(0, str(src_path))
 from cognex_mcp.context import CognexContext
+from cognex_mcp.tools.ledger_tools import ledger_record
+from cognex_mcp.tools.trust_tools import trust_check
+from cognex_mcp.tools.trust_tools import trust_manage
+from cognex_mcp.tools.trust_tools import trust_query
+from cognex_mcp.tools.trust_tools import trust_record
+from cognex_mcp.tools.unit_tools import unit_commit
 from cognex_mcp.tools.dispatcher import handle_tool_call
 
 @pytest.fixture(autouse=True)
@@ -17,8 +23,8 @@ def fresh_context(tmp_path):
 async def _seed():
     await handle_tool_call('memory_add', {'content': 'prefer pytest over unittest', 'project': 'p1'})
     await handle_tool_call('memory_add', {'content': 'use FastAPI for rest apis', 'memory_type': 'decision', 'project': 'p1'})
-    await handle_tool_call('unit_commit', {'content': 'decided on postgres', 'project': 'p1', 'unit_type': 'decision'})
-    await handle_tool_call('ledger_record', {'tool_used': 'psql', 'reasoning': 'postgres scales well', 'project': 'p1'})
+    await unit_commit(content='decided on postgres', project='p1', unit_type='decision')
+    await ledger_record(tool_used='psql', reasoning='postgres scales well', project='p1')
 
 @pytest.mark.asyncio
 async def test_recall_snippets_default():
@@ -98,45 +104,62 @@ async def test_recall_limit_respected():
     result = await handle_tool_call('recall', {'query': 'testing', 'kind': 'memory', 'limit': 3})
     assert result['count'] <= 3
 
+async def test_similar_decisions_keep_distinct_evidence_and_expand_by_id():
+    prefix = 'The team agreed to record the following architecture decision. ' * 3
+    records = []
+    for choice in ('accept retries', 'reject retries'):
+        result = await handle_tool_call('memory_add', {'project': 'alpha', 'content': prefix + choice})
+        records.append(result['id'])
+    hits = await handle_tool_call('recall', {
+        'query': 'retries', 'filters': {'project': 'alpha'}, 'kind': 'memory',
+    })
+    assert {hit['id'] for hit in hits['memories']} == set(records)
+    for hit in hits['memories']:
+        assert 'retries' in hit['gist']
+        args = {'kind': hit['kind'], 'source_id': hit['id'], 'detail': 'full'}
+        expanded = await handle_tool_call('recall', {**args, 'filters': {'project': 'alpha'}})
+        assert expanded['memories'][0]['content'].startswith(prefix)
+        assert (await handle_tool_call('recall', {**args, 'filters': {'project': 'beta'}}))['count'] == 0
+
 @pytest.mark.asyncio
 async def test_trust_query_with_tool_name():
-    await handle_tool_call('trust_record', {'action': 'approval', 'tool_name': 'MyTool', 'project': 'p1'})
-    result = await handle_tool_call('trust_query', {'tool_name': 'MyTool', 'project': 'p1'})
+    await trust_record(action='approval', tool_name='MyTool', project='p1')
+    result = await trust_query(tool_name='MyTool', project='p1')
     assert result['tool_name'] == 'MyTool'
     assert 'requires_approval' in result
     assert 'trust_level' in result
 
 @pytest.mark.asyncio
 async def test_trust_query_summary_no_tool_name():
-    await handle_tool_call('trust_record', {'action': 'approval', 'tool_name': 'ToolA', 'project': 'p1'})
-    result = await handle_tool_call('trust_query', {'project': 'p1'})
+    await trust_record(action='approval', tool_name='ToolA', project='p1')
+    result = await trust_query(project='p1')
     assert 'records' in result
     assert result['count'] >= 1
 
 @pytest.mark.asyncio
 async def test_trust_manage_record():
-    result = await handle_tool_call('trust_manage', {'action': 'approval', 'tool_name': 'NewTool', 'project': 'p1'})
+    result = await trust_manage(action='approval', tool_name='NewTool', project='p1')
     assert result['action'] == 'approval'
     assert result['tool_name'] == 'NewTool'
 
 @pytest.mark.asyncio
 async def test_trust_manage_summary_no_action():
-    await handle_tool_call('trust_manage', {'action': 'approval', 'tool_name': 'X', 'project': 'p1'})
-    result = await handle_tool_call('trust_manage', {'project': 'p1'})
+    await trust_manage(action='approval', tool_name='X', project='p1')
+    result = await trust_manage(project='p1')
     assert 'records' in result
     assert result['count'] >= 1
 
 @pytest.mark.asyncio
-async def test_deprecated_memory_search_still_works():
+async def test_recall_full_memory_content():
     await _seed()
-    result = await handle_tool_call('memory_search', {'query': 'pytest', 'project': 'p1'})
+    result = await handle_tool_call('recall', {'kind': 'memory', 'detail': 'full', 'filters': {'project': 'p1'}, 'query': 'pytest'})
     assert result['count'] >= 1
     assert any(('pytest' in m['content'].lower() for m in result['memories']))
 
 @pytest.mark.asyncio
-async def test_deprecated_trust_check_still_works():
-    await handle_tool_call('trust_record', {'action': 'approval', 'tool_name': 'T', 'project': 'p1'})
-    result = await handle_tool_call('trust_check', {'tool_name': 'T', 'project': 'p1'})
+async def test_python_trust_check():
+    await trust_record(action='approval', tool_name='T', project='p1')
+    result = await trust_check(tool_name='T', project='p1')
     assert 'requires_approval' in result
 
 @pytest.mark.asyncio

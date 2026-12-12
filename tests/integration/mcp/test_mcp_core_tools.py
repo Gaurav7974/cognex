@@ -4,6 +4,8 @@ from pathlib import Path
 src_path = Path(__file__).resolve().parents[3] / 'src'
 sys.path.insert(0, str(src_path))
 from cognex_mcp.context import CognexContext
+from cognex_mcp.tools.audit_tools import audit_get_recent
+from cognex_mcp.tools.core_tools import cognex_report
 from cognex_mcp.tools.dispatcher import handle_tool_call
 
 @pytest.fixture(autouse=True)
@@ -31,18 +33,18 @@ async def test_end_session_graceful_without_start():
 
 @pytest.mark.asyncio
 async def test_report_returns_expected_keys():
-    result = await handle_tool_call('cognex_report', {})
+    result = await cognex_report()
     assert 'total_memories' in result
     assert 'total_sessions' in result
     assert result['total_memories'] >= 0
 
 @pytest.mark.asyncio
 async def test_report_counts_increase_after_add():
-    before = await handle_tool_call('cognex_report', {})
+    before = await cognex_report()
     baseline = before['total_memories']
     for i in range(3):
         await handle_tool_call('memory_add', {'content': f'memory {i}', 'project': 'test-project'})
-    after = await handle_tool_call('cognex_report', {})
+    after = await cognex_report()
     assert after['total_memories'] == baseline + 3
 
 @pytest.mark.asyncio
@@ -58,7 +60,7 @@ async def test_start_session_with_no_prior_memories():
 async def test_start_session_creates_audit_entry():
     result = await handle_tool_call('cognex_start_session', {'session_id': 'audit-test-001', 'project': 'test-project'})
     assert result['session_id'] == 'audit-test-001'
-    audit_result = await handle_tool_call('audit_get_recent', {'project': 'test-project', 'limit': 10})
+    audit_result = await audit_get_recent(project='test-project', limit=10)
     assert 'entries' in audit_result or 'events' in audit_result or isinstance(audit_result, list)
     entries = audit_result.get('entries', audit_result.get('events', audit_result))
     if isinstance(entries, list) and len(entries) > 0:
@@ -71,7 +73,7 @@ async def test_end_session_creates_audit_entry():
     assert start_result['session_id'] == 'audit-end-test-001'
     end_result = await handle_tool_call('cognex_end_session', {'summary': 'test session ended'})
     assert end_result is not None
-    audit_result = await handle_tool_call('audit_get_recent', {'project': 'test-project', 'limit': 20})
+    audit_result = await audit_get_recent(project='test-project', limit=20)
     assert 'entries' in audit_result or 'events' in audit_result or isinstance(audit_result, list)
     entries = audit_result.get('entries', audit_result.get('events', audit_result))
     if isinstance(entries, list) and len(entries) > 1:

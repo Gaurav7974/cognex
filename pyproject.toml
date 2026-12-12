@@ -33,13 +33,12 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-  "mcp>=1.0.0",
+  "mcp>=1.30,<2",
   "cryptography>=41.0.0",
-  "sentence-transformers>=2.7",
-  "sqlite-vec>=0.1",
 ]
 
 [project.optional-dependencies]
+semantic = ["sentence-transformers>=2.7"]
 dev = [
   "pytest>=7.0",
   "pytest-asyncio>=0.23",

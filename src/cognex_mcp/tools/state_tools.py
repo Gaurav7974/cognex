@@ -2,7 +2,6 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 from typing import Any
-from cognex import MemoryScope, MemoryType
 from cognex.models import StateUnit
 from cognex_mcp.context import CognexContext
 from cognex_mcp.sanitizer import sanitize_content, sanitize_project
@@ -23,12 +22,22 @@ def _insert_question(store, question_id: str, content: str, project: str, scope:
 
 def _fetch_and_resolve_question(store, question_id: str, answer_ref: str):
     """Run on thread-pool — fetch, validate, and update in one DB round-trip."""
-    with store._connect() as conn:
+    with store._connect() as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT * FROM open_questions WHERE question_id = ?", (question_id,)
         ).fetchone()
         if not row:
             raise ValueError(f"Question not found: {question_id}")
+        if row["status"] != "open" and row["answer_ref"] != answer_ref:
+            raise ValueError("Question already has a different answer")
+        answer = conn.execute(
+            "SELECT 1 FROM provenance_nodes WHERE project = ? AND ref_id = ? "
+            "AND ref_table IN ('memories', 'decisions', 'cognitive_units')",
+            (row["project"], answer_ref),
+        ).fetchone()
+        if not answer:
+            raise ValueError("Answer must reference a saved record in the same project")
         conn.execute(
             "UPDATE open_questions SET status='answered', answer_ref=? WHERE question_id=?",
             (answer_ref, question_id),
@@ -109,11 +118,11 @@ async def note_reasoning(kind: str, content: str, refs: list[str] | None=None, p
     if not content:
         raise ValueError('content is required')
     ctx = CognexContext.get_instance()
+    project = project or ctx.engine.active_project
     if kind == 'question':
         return await question_raise(content, project, '')
     if kind == 'rejection':
         decision = ctx.ledger.record(tool_used='note_reasoning', alternatives=(content,), reasoning='rejected during write-ahead reasoning', project=project, session_id=ctx.engine.current_session or '')
-        await run_in_thread(lambda: None)
         return {'kind': kind, 'decision_id': decision.id}
     if kind == 'decision':
         decision = ctx.ledger.record(tool_used='note_reasoning', reasoning=content, project=project, session_id=ctx.engine.current_session or '')

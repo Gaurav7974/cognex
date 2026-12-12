@@ -2,7 +2,7 @@
 
 > Your AI forgets everything. Cognex doesn't.
 
-Give your AI coding assistant persistent memory, decision tracking, trust management, and structured state that survives across sessions and agents.
+Save project decisions, correct outdated facts and resume unfinished work with another coding agent using local SQLite.
 
 [![PyPI version](https://badge.fury.io/py/cognex.svg)](https://pypi.org/project/cognex/)
 [![Version](https://img.shields.io/badge/version-0.2.0-blue.svg)](https://pypi.org/project/cognex/)
@@ -13,16 +13,17 @@ Give your AI coding assistant persistent memory, decision tracking, trust manage
 
 ---
 
-## Why Use It?
+## Try a fresh session
 
+From a checkout, run the example with the same Python environment used for Cognex.
+
+```bash
+python -m pip install .
+python examples/fresh_session.py
 ```
-You: "Remember I prefer pytest over unittest"
 
-Next session:
-AI: "Got it — I'll use pytest as we discussed."
-```
+The example saves an architecture decision, closes the MCP server, starts a new server against the same temporary database, and checks the source ID returned by project-scoped recall. It prints the decision and the serialized response size.
 
-Your AI forgets everything between sessions. **Cognex** fixes that — providing long-term memory, state replication, and synchronization across all your coding environments.
 
 ---
 
@@ -32,11 +33,11 @@ Your AI forgets everything between sessions. **Cognex** fixes that — providing
 - **Session Arc Abstraction:** Sessions within 7 days are grouped into arcs (`session_arcs`) with multi-session narrative summaries.
 - **Peer-to-Peer Sync (`cognex_sync`):** Delta sync over TCP with `pull_and_merge` and `push`, using Ed25519 challenge-response auth for peer verification.
 - **Hybrid Retrieval (RRF):** BM25 lexical search combined with semantic vector search via Reciprocal Rank Fusion.
-- **Local Embeddings:** Offline `sentence-transformers` and `sqlite-vec` integration for lightning-fast semantic search.
+- **Local Embeddings:** The default install uses SQLite FTS5. Install `python -m pip install ".[semantic]"` for local sentence-transformer embeddings. The model needs to be available locally or downloaded on first use.
 - **Trust-Gated Conflict Resolution:** Last-writer-wins and confidence-weighted merge rules.
 - **Outcome Feedback:** Retroactive memory relevance adjustment based on your ledger decision outcomes.
 - **State Replication:** Explicit epistemic status on State Units, signed Merkle integrity roots, compact handoff manifests, and reconciliation conflict tracking.
-- **Provenance Graph:** Origin and impact traces with `provenance_trace` and `provenance_link` tools.
+- **Provenance Graph:** Origin and impact traces through the Python provenance store.
 
 ---
 
@@ -157,73 +158,20 @@ Config: `~/.cursor/mcp.json`
 
 ---
 
-## The Core Tools
+## Eight MCP tools
 
-The Cognex MCP server exposes dozens of tools for your AI. Here are the main categories:
+| When an agent needs to… | Call |
+|---|---|
+| Return to a repository next week | `cognex_start_session` with the same project and a new session ID |
+| Save progress, tests, blockers and next steps | `cognex_end_session` |
+| Save or correct a fact, preference or lesson | `memory_add` |
+| Find evidence or expand one source by ID | `recall` |
+| Preserve a decision, rejection, assumption, constraint or question | `note_reasoning` |
+| Link an answer to an open question | `question_resolve` |
+| Give another agent a signed snapshot of unfinished work | `handoff_create` |
+| Verify that snapshot on the same installation | `handoff_resume` |
 
-### Session & Arcs
-- `cognex_start_session`, `cognex_end_session`, `cognex_process_transcript`
-- `arc_start`, `arc_close`, `arc_get_context`
-
-### Memory & Retrieval
-- `memory_add`, `memory_search`, `memory_get_context`, `memory_decay`
-- `memory_consolidate`
-
-### Trust & Audit
-- `trust_check`, `trust_record`, `trust_get`, `trust_summary`
-- `audit_get_recent`, `audit_verify`, `audit_verify_chain`
-
-### Decision Ledger & Patterns
-- `ledger_record`, `ledger_outcome`, `ledger_find_similar`
-- `pattern_analyze`, `pattern_stats`
-
-### State Units & Provenance
-- `unit_commit`, `unit_checkout`, `unit_search`, `unit_mark_overridden`, `unit_verify`
-- `unit_get_relevant`, `unit_export_snapshot`, `unit_decay_stale`
-
-### Sync & State Transfer
-- `sync_push`, `sync_pull`
-- `teleport_create_bundle`, `teleport_rehydrate`
-- `chp_transfer`, `chp_project`
-
----
-
-## Example Usage
-
-### Remember a Preference
-```
-You: "I prefer using type hints everywhere"
-AI:  (calls memory_add)
-→   Saved to your memory bank
-```
-
-### Pick Up Where You Left Off
-```
-You: (start new session)
-AI:  (calls cognex_start_session and arc_get_context)
-→   Returns decisions, preferences, and progress from last session
-AI:  "Continuing from where we left off — you were building the auth module."
-```
-
-### Track a Decision
-```
-You: "FastAPI or Flask?"
-AI:  "FastAPI has better type safety for your use case."
-AI:  (calls ledger_record)
-
-Later...
-You: "Did that work out?"
-AI:  (calls ledger_outcome — success: true)
-```
-
-### Sync Across Machines
-```bash
-# On your work laptop: Start the TCP sync server
-python -m cognex_sync.server
-
-# On your personal desktop: Connect and pull the state
-AI: (calls sync_pull)
-```
+Use a stable project name for each repository. The next session can read the previous summary and open questions from the same database without a manual handoff. [Tool reference](docs/tools.md) · [Coding workflows](docs/examples.md)
 
 ---
 

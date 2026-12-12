@@ -22,22 +22,17 @@ async def measure_query_strategy(query: str, project: str, gold_ids: List[str], 
     CognexContext.get_instance(db_path=db_path)
     naive_context = '\n'.join([f"- {m['content']}" for m in corpus_memories])
     naive_tokens, tok_name = estimate_tokens(naive_context)
-    start_time = time.perf_counter()
-    min_res = await handle_tool_call('memory_get_context', {'query': query, 'project': project, 'format': 'minimal', 'limit': 5})
-    latency_min = time.perf_counter() - start_time
-    min_context = min_res.get('context', '')
-    min_tokens, _ = estimate_tokens(min_context)
-    start_time = time.perf_counter()
-    med_res = await handle_tool_call('memory_get_context', {'query': query, 'project': project, 'format': 'medium', 'limit': 5})
-    latency_med = time.perf_counter() - start_time
-    med_context = json.dumps(med_res.get('memories', {}))
-    med_tokens, _ = estimate_tokens(med_context)
-    start_time = time.perf_counter()
-    full_res = await handle_tool_call('memory_get_context', {'query': query, 'project': project, 'format': 'full', 'limit': 5})
-    latency_full = time.perf_counter() - start_time
-    full_context = json.dumps(full_res.get('memories', []))
-    full_tokens, _ = estimate_tokens(full_context)
-    retrieved_mems = full_res.get('memories', [])
+    args = {'query': query, 'kind': 'memory', 'filters': {'project': project}, 'limit': 5}
+    tokens = {}
+    for detail in ('ids', 'snippets', 'full'):
+        start_time = time.perf_counter()
+        result = await handle_tool_call('recall', {**args, 'detail': detail})
+        elapsed = time.perf_counter() - start_time
+        tokens[detail], _ = estimate_tokens(json.dumps(result, indent=2, default=str))
+        if detail == 'snippets':
+            latency_med = elapsed
+    min_tokens, med_tokens, full_tokens = tokens['ids'], tokens['snippets'], tokens['full']
+    retrieved_mems = result['memories']
     retrieved_ids = [m['id'] for m in retrieved_mems]
     gold_full_text = ''
     gold_found_count = 0
@@ -65,8 +60,9 @@ async def run_efficiency_suite(db_path: str, cases: List[Dict[str, Any]], corpus
     results = []
     latencies = []
     id_map = id_map or {}
+    projects = {m['id']: m['project'] for m in corpus_memories}
     for case in cases:
-        proj = case['gold_ids'][0].replace('mem_gold_', 'gold-project-')
+        proj = projects[case['gold_ids'][0]]
         res = await measure_query_strategy(query=case['query'], project=proj, gold_ids=case['gold_ids'], corpus_memories=corpus_memories, db_path=db_path, id_map=id_map)
         res['case_id'] = case['case_id']
         results.append(res)

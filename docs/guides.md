@@ -82,54 +82,13 @@ Check if we have any past decisions about this.
 
 ---
 
-## Scenario 8 — Syncing with another machine
+## Scenario 8 — Correct an outdated requirement
 
-**On your first machine:**
-```bash
-Start the cognex sync server.
-(Run `python -m cognex_sync.server` in your terminal)
-```
+Recall the current Node.js requirement for this project. Use its memory ID to save the new Node 22 requirement with supersedes. Check that the old ID points to the replacement.
 
-**On your second machine (or your teammate's):**
-```bash
-Please pull the latest cognex state from 192.168.1.100.
-Merge any incoming decisions and memories.
-```
+## Scenario 9 — Hand work to another agent
 
----
-
-## Scenario 9 — Exporting your state
-
-If you can't sync over TCP, you can export a bundle:
-
-```bash
-Export everything — my state units, decisions, trust records
-for project "my-app" into a portable state transfer bundle.
-```
-
-Save the output JSON somewhere safe.
-
----
-
-## Scenario 10 — Importing your state
-
-```bash
-I have a Cognex state bundle from my other machine.
-Please restore everything from it.
-```
-
-Then paste the bundle JSON.
-
----
-
-## Scenario 11 — Trust management
-
-```bash
-From now on, always ask me before running any delete,
-remove, or drop commands. Record this as a trust rule.
-```
-
----
+Record the approach we rejected, the reason and any unverified assumptions. Save a signed handoff with pending tests. On the same installation, resume that handoff and recheck current requirements before editing.
 
 ## Scenario 12 — Searching memory
 

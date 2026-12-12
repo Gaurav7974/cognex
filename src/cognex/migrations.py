@@ -329,6 +329,42 @@ MIGRATIONS: list[tuple[int, str, list[str]]] = [
         )""",
         "CREATE INDEX IF NOT EXISTS idx_reconcile_project ON reconciliation_conflicts(project, resolution)",
     ]),
+    (21, "rebuild external-content search indexes", [
+        "DROP TABLE IF EXISTS memories_fts",
+        """CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(content, context, type, project, tags, content='memories', content_rowid='rowid')""",
+        """DROP TRIGGER IF EXISTS memories_fts_insert""",
+        """DROP TRIGGER IF EXISTS memories_fts_update""",
+        """DROP TRIGGER IF EXISTS memories_fts_delete""",
+        """CREATE TRIGGER memories_fts_insert AFTER INSERT ON memories BEGIN
+            INSERT INTO memories_fts(rowid, content, context, type, project, tags) VALUES (new.rowid, new.content, new.context, new.type, new.project, new.tags);
+        END""",
+        """CREATE TRIGGER memories_fts_delete AFTER DELETE ON memories BEGIN
+            INSERT INTO memories_fts(memories_fts, rowid, content, context, type, project, tags) VALUES ('delete', old.rowid, old.content, old.context, old.type, old.project, old.tags);
+        END""",
+        """CREATE TRIGGER memories_fts_update AFTER UPDATE OF content, context, type, project, tags ON memories BEGIN
+            INSERT INTO memories_fts(memories_fts, rowid, content, context, type, project, tags) VALUES ('delete', old.rowid, old.content, old.context, old.type, old.project, old.tags);
+            INSERT INTO memories_fts(rowid, content, context, type, project, tags) VALUES (new.rowid, new.content, new.context, new.type, new.project, new.tags);
+        END""",
+        """INSERT INTO memories_fts(memories_fts) VALUES ('rebuild')""",
+        """DROP TRIGGER IF EXISTS chunks_fts_insert""",
+        """DROP TRIGGER IF EXISTS chunks_fts_update""",
+        """DROP TRIGGER IF EXISTS chunks_fts_delete""",
+        """CREATE TRIGGER chunks_fts_insert AFTER INSERT ON memory_chunks BEGIN
+            INSERT INTO memory_chunks_fts(rowid, text) VALUES (new.rowid, new.text);
+        END""",
+        """CREATE TRIGGER chunks_fts_delete AFTER DELETE ON memory_chunks BEGIN
+            INSERT INTO memory_chunks_fts(memory_chunks_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+        END""",
+        """CREATE TRIGGER chunks_fts_update AFTER UPDATE OF text ON memory_chunks BEGIN
+            INSERT INTO memory_chunks_fts(memory_chunks_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+            INSERT INTO memory_chunks_fts(rowid, text) VALUES (new.rowid, new.text);
+        END""",
+        """INSERT INTO memory_chunks_fts(memory_chunks_fts) VALUES ('rebuild')""",
+    ]),
+    (22, "track explicit memory corrections", [
+        "ALTER TABLE memories ADD COLUMN superseded_by TEXT",
+        "CREATE INDEX IF NOT EXISTS idx_mem_current ON memories(project, content_hash) WHERE superseded_by IS NULL",
+    ]),
 ]
 
 
@@ -377,20 +413,25 @@ def run_migrations(conn: Connection) -> None:
     _ensure_checkpoint_table(conn)
 
     current = get_current_version(conn)
-    pending = [m for m in MIGRATIONS if m[0] > current]
+    if current > MIGRATIONS[-1][0]:
+        raise RuntimeError("This database requires a newer Cognex version")
+    applied = {row[0] for row in conn.execute("SELECT version FROM schema_version")}
+    pending = [migration for migration in MIGRATIONS if migration[0] not in applied]
 
     if not pending:
         return
 
     for version, description, statements in pending:
-        savepoint = f"migration_v{version}"
         logger.info("Running migration v%s: %s", version, description)
 
         try:
-            # Capture DDL snapshot before making any changes.
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM schema_version WHERE version = ?", (version,)).fetchone():
+                conn.commit()
+                continue
             _capture_checkpoint(conn, version)
 
-            conn.execute(f"SAVEPOINT {savepoint}")
+
 
             for sql in statements:
                 try:
@@ -407,15 +448,10 @@ def run_migrations(conn: Connection) -> None:
                 "INSERT INTO schema_version(version, applied_at) VALUES (?, datetime('now'))",
                 (version,),
             )
-            conn.execute(f"RELEASE SAVEPOINT {savepoint}")
             conn.commit()
             logger.info("Migration v%s complete", version)
 
         except Exception as exc:
             logger.error("Migration v%s failed: %s — rolling back", version, exc)
-            try:
-                conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
-                conn.execute(f"RELEASE SAVEPOINT {savepoint}")
-            except Exception:
-                pass
+            conn.rollback()
             raise

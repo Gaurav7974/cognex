@@ -241,6 +241,10 @@ class CognexContext:
         return self._reconciler
 
     @property
+    def configured_project(self) -> str:
+        return self._project if self._project != "default" else ""
+
+    @property
     def db_path(self) -> str:
         if self._db_file:
             return str(self._db_file)

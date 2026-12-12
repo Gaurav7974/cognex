@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from pathlib import Path
 from dataclasses import dataclass, field
@@ -10,6 +11,9 @@ from .models import MemoryEntry, MemoryScope, MemoryType, SessionSnapshot
 from .store import MemoryStore
 from .extractor import MemoryExtractor, ExtractionResult
 from .retriever import MemoryRetriever
+
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -60,6 +64,12 @@ class CognexEngine:
             return None
 
 
+    @property
+    def active_project(self) -> str:
+        session_id = self.get_current_session()
+        with self._sessions_lock:
+            return self._sessions.get(session_id, {}).get("project", "")
+
     def start_session(self, session_id: str, project: str = "") -> list[MemoryEntry]:
         with self._sessions_lock:
             self._sessions[session_id] = {
@@ -88,9 +98,14 @@ class CognexEngine:
         output_tokens: int = 0,
     ) -> SessionSnapshot:
         current_session_id = self.get_current_session()
+        with self._sessions_lock:
+            active = self._sessions.get(current_session_id, {})
+        ended_at = datetime.now(timezone.utc)
         session = SessionSnapshot(
             session_id=current_session_id or "unknown",
-            project=self._current_project,
+            project=active.get("project", ""),
+            started_at=datetime.fromisoformat(active["started_at"]) if active else ended_at,
+            ended_at=ended_at,
             summary=summary,
             key_decisions=key_decisions,
             tools_used=tools_used,
@@ -100,10 +115,10 @@ class CognexEngine:
         )
         self.store.save_session(session)
 
-        if current_session_id and self._current_project:
+        if current_session_id and session.project:
             from .arcs import SessionArcManager
             try:
-                SessionArcManager.get_or_create_arc(current_session_id, self._current_project, self.store)
+                SessionArcManager.get_or_create_arc(current_session_id, session.project, self.store)
             except Exception as e:
                 logger.error("Failed to update session arc on end_session: %s", e)
 
@@ -141,16 +156,17 @@ class CognexEngine:
         project: str = "",
         tags: tuple[str, ...] = (),
         context: str = "",
+        supersedes: str = "",
     ) -> MemoryEntry:
         entry = MemoryEntry(
             type=memory_type,
             scope=scope,
             content=content,
             context=context,
-            project=project or self._current_project,
+            project=project or self.active_project,
             tags=tags,
         )
-        return self.store.save(entry)
+        return self.store.save(entry, supersedes=supersedes)
 
     def get_context(
         self, query: str = "", project: str = "", limit: int = 10

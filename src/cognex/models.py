@@ -39,6 +39,7 @@ class MemoryEntry:
     project: str = ""
     tags: tuple[str, ...] = ()
     gist: str = ""
+    superseded_by: str = ""
 
     def touch(self) -> MemoryEntry:
         return MemoryEntry(
@@ -54,6 +55,7 @@ class MemoryEntry:
             project=self.project,
             tags=self.tags,
             gist=self.gist,
+            superseded_by=self.superseded_by,
         )
 
     def decay(self, factor: float = 0.95) -> MemoryEntry:
@@ -70,6 +72,7 @@ class MemoryEntry:
             project=self.project,
             tags=self.tags,
             gist=self.gist,
+            superseded_by=self.superseded_by,
         )
 
     def as_dict(self) -> dict:

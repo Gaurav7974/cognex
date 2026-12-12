@@ -56,7 +56,7 @@ async def run_retrieval_suite(db_path: str, cases: List[Dict[str, Any]], id_map:
         category = case['category']
         mapped_gold_ids = [id_map[g_id] for g_id in gold_ids if g_id in id_map]
         mapped_distractor_ids = [id_map[d_id] for d_id in distractor_ids if d_id in id_map]
-        search_res = await handle_tool_call('memory_search', {'query': query, 'limit': 20})
+        search_res = await handle_tool_call('recall', {'kind': 'memory', 'query': query, 'limit': 20})
         retrieved_memories = search_res.get('memories', [])
         retrieved_ids = [m['id'] for m in retrieved_memories]
         gold_ranks = []
@@ -147,7 +147,7 @@ async def run_020_regression_tests(db_path: str) -> Dict[str, Any]:
                 conn.commit()
         except Exception:
             pass
-        search_res = await handle_tool_call('memory_search', {'query': 'Secret credentials', 'project': 'eval-temp'})
+        search_res = await handle_tool_call('recall', {'kind': 'memory', 'query': 'Secret credentials', 'filters': {'project': 'eval-temp'}})
         retrieved_ids = [m['id'] for m in search_res.get('memories', [])]
         is_exclusion_supported = mem_id not in retrieved_ids
         if is_exclusion_supported:
@@ -166,7 +166,7 @@ async def run_020_regression_tests(db_path: str) -> Dict[str, Any]:
                     conn.execute('UPDATE memories SET tier = 1, relevance_score = 1.0 WHERE id = ?', (mem_id,))
                     conn.commit()
                     restored = True
-            search_res_after = await handle_tool_call('memory_search', {'query': 'Secret credentials', 'project': 'eval-temp'})
+            search_res_after = await handle_tool_call('recall', {'kind': 'memory', 'query': 'Secret credentials', 'filters': {'project': 'eval-temp'}})
             retrieved_ids_after = [m['id'] for m in search_res_after.get('memories', [])]
             search_works_after = mem_id in retrieved_ids_after
             regression_results['tiers'] = {'status': 'passed', 'default_tier': default_tier, 'excluded_from_search': True, 'row_exists_in_db': exists, 'restored_successfully': restored and search_works_after}
@@ -178,26 +178,17 @@ async def run_020_regression_tests(db_path: str) -> Dict[str, Any]:
         await handle_tool_call('cognex_start_session', {'session_id': 'eval-supersedence', 'project': 'eval-temp'})
         stale_res = await handle_tool_call('memory_add', {'content': 'Staging server is located on AWS EC2 instance i-01abc.', 'project': 'eval-temp'})
         stale_id = stale_res['id']
-        successor_res = await handle_tool_call('memory_add', {'content': 'Staging server has been migrated to ECS Fargate container fleet.', 'project': 'eval-temp'})
+        successor_res = await handle_tool_call('memory_add', {'supersedes': stale_id, 'content': 'Staging server has been migrated to ECS Fargate container fleet.', 'project': 'eval-temp'})
         successor_id = successor_res['id']
         await handle_tool_call('cognex_end_session', {'summary': 'Supersedence setup completed'})
-        with sqlite3.connect(db_path) as conn:
-            conn.execute('UPDATE memories SET superseded_by = ? WHERE id = ?', (successor_id, stale_id))
-            conn.commit()
-        try:
-            with sqlite3.connect(db_path) as conn:
-                conn.execute("INSERT INTO memories_fts(memories_fts) VALUES('rebuild')")
-                conn.commit()
-        except Exception:
-            pass
-        search_res = await handle_tool_call('memory_search', {'query': 'Staging server', 'project': 'eval-temp'})
+        search_res = await handle_tool_call('recall', {'kind': 'memory', 'query': 'Staging server', 'filters': {'project': 'eval-temp'}})
         retrieved_ids = [m['id'] for m in search_res.get('memories', [])]
         is_stale_excluded = stale_id not in retrieved_ids
         is_successor_returned = successor_id in retrieved_ids
         if is_stale_excluded and is_successor_returned:
             regression_results['supersedence'] = {'status': 'passed', 'stale_excluded': True, 'successor_returned': True}
         else:
-            regression_results['supersedence'] = {'status': 'skipped', 'reason': "Feature pending: Search query does not support hard-exclusion via 'superseded_by' column yet."}
+            regression_results['supersedence'] = {'status': 'failed', 'stale_excluded': is_stale_excluded, 'successor_returned': is_successor_returned}
     else:
         regression_results['supersedence'] = {'status': 'skipped', 'reason': "Feature pending: 'superseded_by' column not found in database schema."}
     CognexContext.reset_instance()

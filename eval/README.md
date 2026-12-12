@@ -107,3 +107,20 @@ Higher is better. R@5 > R@3 > R@1 always (monotonic).
 Results are generated dynamically by running the eval — they are never
 hardcoded. Run `python run_eval.py` to get current numbers for your
 installed Cognex version.
+
+## Project-scoped MCP recall
+
+Install the checkout with `python -m pip install .`, then run `python -m eval.project_recall` from the repository root. Each scale uses a temporary SQLite database and a fresh MCP server over stdio. The client repeats the same 100 labeled queries with the expected project supplied. Response bytes measure the serialized MCP result, excluding transport framing. Latency includes the round trip and excludes server startup and seeding.
+
+| Fixture | Stored | Expected ID first | Expected ID in top 5 | Wrong project | p95 | Mean bytes |
+|---|---:|---:|---:|---:|---:|---:|
+| 500 | 500 | 62/100 | 100/100 | 0 | 19.55 ms | 1,908 |
+| 2,000 | 1,907 | 54/100 | 100/100 | 0 | 17.70 ms | 1,908 |
+| 5,000 | 4,270 | 50/100 | 100/100 | 0 | 12.87 ms | 1,908 |
+| 500 grouped | 500 | 59/100 | 100/100 | 0 | 19.49 ms | 2,344 |
+
+Measured on Windows with Python 3.14 and MCP 1.30.0 on December 12, 2026. Latencies are from one local run. The ordinary fixtures have only four rows per target project, so their top-five score mostly measures reachability. The grouped run combines ten target projects per workspace for 40 candidates, retaining original text and queries. The project identifier still occurs in queries, so this is a lexical retrieval test.
+
+In the grouped run, 25 top hits were labeled near-duplicates, 14 were labeled superseded, and two were other records. The fixtures provide no explicit replacement links to the engine. Labels are read for scoring only. Some near-duplicates convey the same answer as the expected record. A matching ID measures source selection and gives no guarantee of correct agent behavior.
+
+To contribute a failure, include the anonymized query, project, expected source IDs, and competing records in the fixture format under `eval/datasets`. Include at least one same-project distractor and describe what distinguishes it from the correct answer.

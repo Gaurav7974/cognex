@@ -18,61 +18,28 @@ def test_no_duplicate_tool_names():
 def test_tool_registry_not_empty():
     assert len(TOOL_DEFINITIONS) > 0, 'Tool registry is empty'
 
-def test_core_memory_tools_present():
-    names = [t['name'] for t in TOOL_DEFINITIONS]
-    required_core = ['memory_add', 'recall', 'memory_decay']
-    for name in required_core:
-        assert name in names, f'Core memory tool missing from registry: {name}'
+def test_discovery_matches_dispatch():
+    from cognex_mcp.tools.dispatcher import TOOL_HANDLERS
+    from cognex_mcp.tools.registry import list_all_tools
 
-def test_core_trust_tools_present():
-    names = [t['name'] for t in TOOL_DEFINITIONS]
-    required_trust = ['trust_check', 'trust_record']
-    for name in required_trust:
-        assert name in names, f'Core trust tool missing from registry: {name}'
+    expected = {
+        'memory_add', 'recall', 'cognex_start_session', 'cognex_end_session',
+        'note_reasoning', 'question_resolve', 'handoff_create', 'handoff_resume',
+    }
+    assert set(TOOL_HANDLERS) == expected
+    assert {tool.name for tool in list_all_tools()} == expected
+    assert {tool['name'] for tool in TOOL_DEFINITIONS} == expected
 
-def test_core_ledger_tools_present():
-    names = [t['name'] for t in TOOL_DEFINITIONS]
-    required_ledger = ['ledger_record', 'ledger_outcome']
-    for name in required_ledger:
-        assert name in names, f'Core ledger tool missing from registry: {name}'
 
-def test_core_cognex_tools_present():
-    names = [t['name'] for t in TOOL_DEFINITIONS]
-    required_cognex = ['cognex_start_session', 'cognex_end_session', 'cognex_report']
-    for name in required_cognex:
-        assert name in names, f'Core engine tool missing from registry: {name}'
+@pytest.mark.parametrize('name', [
+    'trust_check', 'trust_record', 'trust_query', 'trust_manage', 'memory_decay',
+    'memory_search', 'memory_get_context', 'pattern_analyze', 'pattern_stats',
+    'unit_commit', 'provenance_trace', 'audit_get_recent', 'ledger_record',
+    'swarm_compile_intent', 'sync_push', 'arc_start', 'teleport_create_bundle',
+    'chp_create_channel', 'cognex_report', 'memory_consolidate',
+])
+async def test_removed_tools_cannot_be_invoked(name):
+    from cognex_mcp.tools.dispatcher import handle_tool_call
 
-def test_audit_tools_present():
-    names = [t['name'] for t in TOOL_DEFINITIONS]
-    required_audit = ['audit_get_recent', 'audit_verify_chain']
-    for name in required_audit:
-        assert name in names, f'Audit tool missing from registry: {name}'
-
-def test_unit_and_teleport_tools_present():
-    names = [t['name'] for t in TOOL_DEFINITIONS]
-    required = ['unit_commit', 'unit_mark_overridden', 'teleport_create_bundle', 'teleport_rehydrate', 'handoff_create', 'handoff_resume']
-    for name in required:
-        assert name in names, f'Tool missing from registry: {name}'
-
-def test_consolidated_tools_present():
-    names = [t['name'] for t in TOOL_DEFINITIONS]
-    for name in ['recall', 'trust_query', 'trust_manage', 'integrity_verify']:
-        assert name in names, f'Consolidated tool missing from registry: {name}'
-
-def test_cognitive_state_replication_tools_present():
-    names = [t['name'] for t in TOOL_DEFINITIONS]
-    for name in ['provenance_trace', 'provenance_link', 'question_raise', 'question_resolve', 'integrity_verify', 'handoff_create', 'handoff_resume', 'reconcile_resolve', 'note_reasoning']:
-        assert name in names, f'Cognitive replication tool missing from registry: {name}'
-
-def test_chp_tools_not_registered_by_default():
-    names = [t['name'] for t in TOOL_DEFINITIONS]
-    for name in ['chp_create_channel', 'chp_transfer', 'chp_project']:
-        assert name not in names, f'CHP tool {name} should not be registered by default'
-
-def test_deprecated_aliases_present():
-    names = [t['name'] for t in TOOL_DEFINITIONS]
-    for name in ['trust_check', 'trust_record']:
-        assert name in names, f'Deprecated alias missing from registry: {name}'
-
-def test_tool_count_does_not_exceed_41():
-    assert len(TOOL_DEFINITIONS) <= 41, f"Expected at most 41 tools, got {len(TOOL_DEFINITIONS)}. Tools: {sorted([t['name'] for t in TOOL_DEFINITIONS])}"
+    with pytest.raises(ValueError, match='Unknown tool'):
+        await handle_tool_call(name, {})
