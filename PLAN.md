@@ -10,3 +10,13 @@ Compare every product change to f89d475. Run on temporary databases. No release,
 6. Run pytest, clean-wheel smoke, legacy, unified and stdio benchmarks. Publish local evidence, including losses and unverifiable claims, in REPORT.md.
 
 Two failed attempts at a change mean revert and record. Do not relax tests or change a metric to meet a goal. New work goes in BACKLOG.md.
+
+## User revision · 12 December, after baseline
+
+The twelve explicit targets supersede the earlier constraints on schema, SDK, hooks and evaluation. Freeze the following additional scope before implementation.
+
+- Run all LongMemEval-S and LoCoMo questions, file search control and Cognex. Local extractive QA, independent learned judge and separate retrieval metrics. Compare tool selection on released and new discovery with the same local selector. Keep data and model weights outside Git.
+- Opt-in host adapters for five events on Claude Code, Codex and Gemini CLI. Restore bounded context after compaction. No rewriting user config.
+- Per-recall budget and measured disclosure stats. Add recorded and effective time, types, provenance, guarded ingestion, confirmation and cross-session poisoning tests. Reversible trust/access decay plus time/session gated offline digest from ledger and deltas.
+- Current SDK stateless transport and explicit session state, long maintenance via Tasks where supported. Preserve old clients and test actual protocol. Keep eight core tools and add operational tools separately.
+- Check status, path, first recall and doctor, and position the project around local signed, auditable continuity. No hosted functionality. Local results only under the no-push rule.
