@@ -20,3 +20,7 @@ The twelve explicit targets supersede the earlier constraints on schema, SDK, ho
 - Per-recall budget and measured disclosure stats. Add recorded and effective time, types, provenance, guarded ingestion, confirmation and cross-session poisoning tests. Reversible trust/access decay plus time/session gated offline digest from ledger and deltas.
 - Current SDK stateless transport and explicit session state, long maintenance via Tasks where supported. Preserve old clients and test actual protocol. Keep eight core tools and add operational tools separately.
 - Check status, path, first recall and doctor, and position the project around local signed, auditable continuity. No hosted functionality. Local results only under the no-push rule.
+
+## User revision · public MCP comparison
+
+Test the actual stdio interfaces on LoCoMo10 alongside the already planned LongMemEval-S and LoCoMo evaluations. Include locally runnable free alternatives with comparable write/search tools. Preserve all benchmark questions, isolate conversations, use a common scoring rule, report throughput, failures and exclusions. No configuring personal clients or hosted providers.
