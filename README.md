@@ -1,47 +1,25 @@
-<div align="center">
-
 # Cognex
 
-**Local engineering memory for coding agents.**
+**Local engineering memory for coding agents.** Persist decisions, rejections, and signed handoffs in SQLite—zero cloud or API keys.
 
-*Persist project decisions, rejected alternatives, traceable corrections, and signed handoffs in a single local SQLite file—zero cloud accounts, API keys, or model downloads.*
+[![Latest version on PyPI](https://img.shields.io/pypi/v/cognex)](https://pypi.org/project/cognex/)
+[![PyPI Downloads](https://static.pepy.tech/personalized-badge/cognex?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=downloads)](https://pepy.tech/projects/cognex)
+[![Python 3.10 or newer](https://img.shields.io/badge/python-3.10%2B-3776AB)](https://www.python.org/downloads/)
+[![Build and tests on main](https://img.shields.io/github/actions/workflow/status/Gaurav7974/cognex/ci.yml?branch=main)](https://github.com/Gaurav7974/cognex/actions/workflows/ci.yml)
+[![MIT license](https://img.shields.io/github/license/Gaurav7974/cognex)](https://github.com/Gaurav7974/cognex/blob/main/LICENSE)
 
-[![PyPI](https://img.shields.io/pypi/v/cognex?color=0F766E&label=pypi)](https://pypi.org/project/cognex/)
-[![Downloads](https://static.pepy.tech/personalized-badge/cognex?period=total&units=INTERNATIONAL_SYSTEM&left_color=black&right_color=0F766E&left_text=downloads)](https://pepy.tech/projects/cognex)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB)](https://www.python.org/downloads/)
-[![CI](https://img.shields.io/github/actions/workflow/status/Gaurav7974/cognex/ci.yml?branch=main&label=tests)](https://github.com/Gaurav7974/cognex/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/github/license/Gaurav7974/cognex?color=blue)](https://github.com/Gaurav7974/cognex/blob/main/LICENSE)
-
-[Highlights](#highlights) · [Quickstart](#quickstart) · [Features](#features) · [Architecture](#architecture) · [MCP Tools](#mcp-tools) · [Benchmarks](#benchmarks) · [CLI & Hooks](#cli--hooks) · [Docs](#documentation)
-
-</div>
+[Quickstart](#quickstart) · [MCP Tools](#mcp-tools) · [Benchmarks](#benchmarks) · [Docs](#documentation)
 
 ---
 
-Coding agents start every new session from scratch. Static instruction files (`AGENTS.md`, `CLAUDE.md`) capture stable conventions well, but engineering decisions evolve every week—and pasting raw chat history wastes context.
+Last week you removed a worker retry loop because the queue already retries failed invoices. Today a fresh agent opens the file and proposes adding it back. Cognex gives coding agents a local, queryable record of that decision—and what remains to test—before they edit your code.
 
-<table>
-<tr>
-<th width="50%">❌ Without Cognex</th>
-<th width="50%">✅ With Cognex</th>
-</tr>
-<tr>
-<td>
-
-1. **Last week:** You delete a worker retry loop because the queue already retries failed invoices.
-2. **Today:** A fresh agent inspects the worker, assumes retries are missing, and adds the loop back.
-3. **Outcome:** Duplicate invoice charges—and you re-explain the same architecture decision again.
-
-</td>
-<td>
-
-1. **Last week:** The agent stores the decision, rationale, and pending test in local SQLite.
-2. **Today:** The new agent calls `recall("invoice retries")`, cites ID `9726a776e827`, and leaves the worker untouched.
-3. **Outcome:** Verifiable continuity across sessions, clients, and agent handoffs.
-
-</td>
-</tr>
-</table>
+| Benchmark | Measured Result | Scope |
+| :--- | :--- | :--- |
+| **Decision Recall** | **35 / 36** top-5 (`32 / 36` top-1) | Cross-process restart, 36 decisions |
+| **LongMemEval-S** | **86.71%** @5 · **98.87%** @200 | 470 eligible questions (message pairs) |
+| **Search Latency** | **5.01 ms** p50 (`0.44 ms` exact at 100k) | Local SQLite FTS5, zero vector server |
+| **Footprint** | **10.8 MiB** DB · **0.97 s** ingest | 5,882 LoCoMo10 turns across 10 DBs |
 
 ---
 
@@ -60,24 +38,22 @@ Coding agents start every new session from scratch. Static instruction files (`A
 
 ### 1. Install
 
-Install the `cognex` CLI and MCP server globally (recommended for coding agents):
+Install the `cognex` CLI and MCP server globally (recommended for coding agents) with **uv**:
 
 ```bash
-# uv (recommended)
 uv tool install cognex
+```
 
-# or pip
+Or install with **pip**:
+
+```bash
 pip install cognex
 ```
 
-Or add `cognex` as a Python library dependency in your project:
+Using `cognex` as a Python library in an existing `uv` project:
 
 ```bash
-# uv
 uv add cognex
-
-# or pip
-pip install cognex
 ```
 
 <details>
@@ -91,15 +67,23 @@ cd cognex
 uv tool install .
 ```
 
-Or install into a dedicated virtual environment with `pip`:
+Or install into a dedicated virtual environment with `pip` (**macOS / Linux**):
 
 ```bash
 python3 -m venv "$HOME/.venvs/cognex"
-. "$HOME/.venvs/cognex/bin/activate"      # Windows PowerShell: & "$HOME/.venvs/cognex/Scripts/Activate.ps1"
+. "$HOME/.venvs/cognex/bin/activate"
 python -m pip install .
 ```
 
-Upgrading an existing `0.2.0` database? [Back up `~/.cognex.db/` and your keys](https://github.com/Gaurav7974/cognex/blob/main/docs/upgrade-0.3.md) before starting `0.3.0`. See [Client Configuration](https://github.com/Gaurav7974/cognex/blob/main/docs/configuration.md#prepare-a-python-environment) for details.
+**Windows (PowerShell):**
+
+```powershell
+python -m venv "$HOME/.venvs/cognex"
+& "$HOME/.venvs/cognex/Scripts/Activate.ps1"
+python -m pip install .
+```
+
+Upgrading an existing `0.2.0` database? [Back up `~/.cognex.db/` and your keys](https://github.com/Gaurav7974/cognex/blob/main/docs/upgrade-0.3.md) before starting `0.3.0`.
 
 </details>
 
@@ -108,19 +92,26 @@ Upgrading an existing `0.2.0` database? [Back up `~/.cognex.db/` and your keys](
 Auto-configure detected clients (`Claude Code`, `Claude Desktop`, `Cursor`, `VS Code`, `Windsurf`, `Cline`, `OpenCode`):
 
 ```bash
-cognex-install              # preview first with: cognex-install --dry-run
+cognex-install
 ```
 
-Or register `cognex` directly in your CLI client, then restart it:
+Preview changes before writing any settings with `cognex-install --dry-run`. Or register `cognex` directly in your CLI client, then restart it:
+
+**Claude Code:**
 
 ```bash
-# Claude Code
 claude mcp add --transport stdio cognex -- cognex
+```
 
-# Codex
+**Codex:**
+
+```bash
 codex mcp add cognex -- cognex
+```
 
-# VS Code
+**VS Code:**
+
+```bash
 code --add-mcp '{"name":"cognex","command":"cognex"}'
 ```
 
@@ -213,71 +204,70 @@ with TemporaryDirectory() as directory:
 - **Chat 1 — Save a decision and next task:**
 
   ```text
-  Start a new Cognex session for payments. Use memory_add to save this fact
-  and show me its ID. The queue owns invoice retries because a second retry
-  in the worker could duplicate a charge. End the session with the summary
-  "Test duplicate deliveries."
+  Remember for this project: the queue owns invoice retries because a second
+  retry in the worker could duplicate a charge. Before closing, note that our
+  next step is to test duplicate deliveries.
   ```
 
 - **Chat 2 — Recover in a fresh session:**
 
   ```text
-  Start a fresh Cognex session for payments. Use recall with kind memory
-  and query "invoice retries". Cite the ID, explain why the worker skips
-  retries and tell me what the last session left to test.
+  Check Cognex before editing the worker. Why do we skip invoice retries here,
+  what decision ID backs it up, and what did the last session leave to test?
   ```
 
-Check that the ID matches, the rationale cites duplicate charges, and the next step lists duplicate deliveries—or run the scripted two-process check directly via [`examples/session_workflow.py`](https://github.com/Gaurav7974/cognex/blob/main/examples/session_workflow.py).
+Confirm that the second chat cites the decision ID, explains duplicate charges, and surfaces the pending delivery test—or run the scripted two-process check via [`examples/session_workflow.py`](https://github.com/Gaurav7974/cognex/blob/main/examples/session_workflow.py).
 
 ---
 
 ## Features
 
-### Traceable Corrections & Bi-Temporal Queries
+### Correction Chains & Time Travel
 
-Decisions change over time. Instead of deleting old entries or leaving conflicting facts active, chain replacements using `supersedes`:
+Supersede outdated facts instead of overwriting or losing old citations:
 
 ```mermaid
 flowchart LR
-    V1["v1 · id: 9726a776e827\nQueue owns invoice retries"] -->|supersedes| V2["v2 · id: a41c902b110f\nScheduler owns invoice retries"]
-    Cite["Old citation in code comment"] -.->|"resolve_current = true"| V2
+    V1["retry-v1\nWorker retries failed jobs"] -->|supersedes| V2["retry-v2\nQueue owns job retries"]
+    Cite["Old citation in code comment"] -.->|"resolve('retry-v1')"| V2
 ```
 
-- **Follow outdated citations:** Pass `source_id` with `resolve_current=true` to resolve an old ID to its latest version, or inspect `superseded_by` history.
-- **Time-travel queries:** Filter `recall` with ISO 8601 `valid_at` and `known_at` to reconstruct what applied on a past date.
+```python
+store.save(MemoryEntry(id="retry-v1", project="app", content="Worker retries failed jobs."))
+store.save(MemoryEntry(id="retry-v2", project="app", content="Queue owns job retries."), supersedes="retry-v1")
 
-```json
-{"kind": "memory", "filters": {"project": "payments"}, "source_id": "9726a776e827", "resolve_current": true, "detail": "full"}
+current, chain = store.resolve("retry-v1", project="app")
+# current.content -> "Queue owns job retries."
+# chain           -> ["retry-v1", "retry-v2"]
 ```
 
-See [Retrieval and corrections](https://github.com/Gaurav7974/cognex/blob/main/docs/tools.md#retrieval-and-corrections) for conflict detection and temporal windows.
+You can also filter `recall` with ISO 8601 `valid_at` and `known_at` timestamps to check what applied on a past date.
 
 ### Decision & Rejection Ledger
 
-Facts record *what* is true; the ledger records **why alternatives were rejected** and tracks open questions until they are answered:
+Facts record *what* exists; the ledger captures **why alternatives were rejected** so future sessions avoid dead ends:
 
-- **Capture reasoning (`note_reasoning`):** Store `decision`, `rejection`, `assumption`, `constraint`, or `question` records with optional `refs`.
-- **Resolve open questions (`question_resolve`):** Link a question ID to a saved `answer_ref`; unresolved questions surface on session start.
+- **Structured reasoning (`note_reasoning`):** Store `decision`, `rejection`, `assumption`, `constraint`, and `question` records separately from raw facts.
+- **Open-question tracking (`question_resolve`):** Unresolved questions surface at `cognex_start_session` until linked to a saved `answer_ref`.
 
-```json
-{"project": "payments", "kind": "rejection", "content": "Rejected worker retries because the queue already retries failed invoices."}
-```
+### Progressive Token Budgets
 
-### Token-Budgeted Progressive Recall
+Pull only what the current turn needs instead of stuffing transcripts into context:
 
-Keep context lean by requesting identifiers before full records and bounding responses with `max_tokens` (`>= 64`):
+| Detail Tier | Returns | Sample Tokens |
+| :--- | :--- | ---: |
+| `ids` | Matching record IDs for lightweight checks | 75 |
+| `snippets` | Ranked excerpts (default) | 102 |
+| `full` | Complete record text and context | 114 |
 
-- **Three detail levels:** Request `detail="ids"`, `detail="snippets"`, or `detail="full"` (see token footprints in [MCP Tools](#mcp-tools)).
-- **Evidence mode (`evidence=true`):** Ranks complementary terms, exact identifiers (e.g., `api-7` vs. `api-70`), and linked `reply-<id>` / `speaker-<name>` tags.
+Cap total reply size with `max_tokens` (`>= 64`), or set `evidence=true` to prioritize exact compound identifiers (`api-7` vs. `api-70`) and linked `reply-<id>` threads.
 
-```json
-{"kind": "memory", "filters": {"project": "payments"}, "query": "billing rollout", "evidence": true, "limit": 5, "max_tokens": 512}
-```
+### Signed Handoffs & Local Quarantine
 
-### Signed Handoffs & Local Write Quarantine
+Transfer active work across agents while gating untrusted writes out of search:
 
-- **Ed25519 handoffs:** `handoff_create` signs active `goal_stack`, `in_flight_ops`, and notes using the local key in `~/.cognex.db/keys/`. `handoff_resume` verifies the manifest signature before continuing.
-- **Quarantine gate:** Writes sourced from `web`, `email`, `tool`, `tool_output`, or marked `high_impact=true` are quarantined in `pending_writes` until inspected and approved locally via `cognex review`.
+- **Ed25519 handoffs:** `handoff_create` signs `goal_stack` and `in_flight_ops` with your key in `~/.cognex.db/keys/`; `handoff_resume` verifies the signature before continuing.
+- **Quarantine gate:** Writes sourced from `web`, `email`, `tool`, `tool_output`, or `high_impact=true` stay in `pending_writes` until approved via `cognex review`.
 
 ---
 
@@ -285,24 +275,7 @@ Keep context lean by requesting identifiers before full records and bounding res
 
 Cognex runs entirely on your local filesystem. Both the MCP stdio server and optional CLI hooks share a single WAL-mode SQLite database with FTS5 indexing:
 
-```mermaid
-flowchart TB
-    Client["Coding Agent\n(Claude Code · Codex · VS Code · Cursor · Windsurf)"]
-    Hooks["Opt-in Host Hooks\n(cognex hook · stdin JSON)"]
-
-    Client <-->|"MCP stdio · 8 tools"| Server["Cognex MCP Server\nSession & Write Policy Gate"]
-
-    subgraph Local["Local Storage (~/.cognex.db/)"]
-        DB[("cognex.db\nSQLite WAL + FTS5")]
-        Keys["keys/\nEd25519 Signing Key"]
-        Quarantine["pending_writes\nLocal Review Queue"]
-    end
-
-    Server --> DB
-    Server --> Keys
-    Server --> Quarantine
-    Hooks --> DB
-```
+![Cognex Local Architecture](https://raw.githubusercontent.com/Gaurav7974/cognex/main/docs/images/architecture.png)
 
 | Directory | Responsibility |
 | :--- | :--- |
@@ -329,38 +302,13 @@ Cognex exposes **8 default tools** over MCP stdio.
 | `handoff_resume` | Verify a signed handoff string and return its briefing | `manifest_json` | 100 |
 | `cognex_end_session` | Save session progress, decisions, and next steps | `summary`, `key_decisions`, `tools_used`, `errors` | 56 |
 
-¹ *Measured in [`eval/tool_costs.py`](https://github.com/Gaurav7974/cognex/blob/main/docs/benchmarks/0.3.0.md#tool-response-size) from an empty start and one short memory, rounded at 4 UTF-8 bytes per token (excluding tool schemas and inputs). Longer histories return more tokens.*
-
-See the [MCP Tool Reference](https://github.com/Gaurav7974/cognex/blob/main/docs/tools.md) for full schemas and search ranking details.
+¹ *Measured with `eval/tool_costs.py` ([methodology](https://github.com/Gaurav7974/cognex/blob/main/docs/benchmarks/0.3.0.md#tool-response-size)) from an empty start and one short memory, rounded at 4 UTF-8 bytes per token (excluding tool schemas and inputs). Longer histories return more tokens.*
 
 ---
 
 ## Benchmarks
 
-All benchmarks run locally on the 0.3.0 lexical SQLite engine (Windows, CPython 3.14.5) with zero cloud LLMs or external vector services.
-
-### Decision Recall (Cross-Process Restart)
-
-Scripted retrieval across 36 distinct engineering decisions duplicated across two projects, queried after an MCP server restart with no query rewriting ([`eval/decision_recall.py`](https://github.com/Gaurav7974/cognex/blob/main/docs/benchmarks/0.3.0.md#decision-recall)):
-
-| Query Group | Top 1 | Top 5 | Scope Note |
-| :--- | ---: | ---: | :--- |
-| **Full questions** | 32 / 36 | 35 / 36 | Shared-term ranking across context & rationale |
-| **Topic phrases** | 25 / 36 | 28 / 36 | Direct technical terms |
-| **Alternate wording** | 16 / 36 | 17 / 36 | Paraphrases without shared vocabulary |
-
-### Public Memory Retrieval
-
-Single-process retrieval over standard long-horizon benchmarks ([methodology & details](https://github.com/Gaurav7974/cognex/blob/main/docs/benchmarks/0.3.0.md#local-question-answering)):
-
-| Dataset & Input Unit | Eligible Qs | Recall@5 | Recall@50 | Recall@200 |
-| :--- | ---: | ---: | ---: | ---: |
-| **LoCoMo10** (plain turns) | 1,536 | 51.72% | 72.38% | 82.67% |
-| **LoCoMo10** (upstream format) | 1,536 | 51.93% | 73.00% | 82.23% |
-| **LongMemEval-S** (message pairs) | 470 | 86.71% | 97.79% | 98.87% |
-
-- **LoCoMo10 runtime profile:** `0.458` MRR, `5.01 ms` p50 / `6.98 ms` p95 search latency, `0.97 s` batch ingestion for 5,882 turns, and `10.8 MiB` cumulative database size across ten isolated histories.
-- **LongMemEval-S whole sessions:** `90.34%` Recall@5 (`0.894` MRR@10) across 470 eligible questions.
+All benchmarks run locally on SQLite with zero cloud LLMs or external vector services. See [0.3.0 Benchmarks](https://github.com/Gaurav7974/cognex/blob/main/docs/benchmarks/0.3.0.md) for full methodology, per-question scoring, and dataset runs (`Decision Recall`, `LoCoMo10`, and `LongMemEval-S`).
 
 ### SQLite Scale (100 to 100,000 Records)
 
@@ -393,11 +341,11 @@ Database commands accept `--db-path PATH` to inspect or isolate a specific SQLit
 | :--- | :--- |
 | `cognex --status` | Print memory/decision/trust counts, DB path, and detected clients without starting the server. |
 | `cognex doctor` | Verify installation health on a disposable DB (8 MCP tools, write, restart, and recall). |
-| `cognex export --project payments` | Print active memories, IDs, decisions, and alternatives as read-only Markdown. |
+| `cognex export --project <project>` | Print active memories, IDs, decisions, and alternatives as read-only Markdown. |
 | `cognex review` / `--approve REVIEW_ID` | Inspect quarantined external writes (`web`, `email`, `tool`) and approve them locally. |
-| `cognex --project payments --preview-decay 0.95` | Preview confidence decay (`--apply-decay` to commit; `--all-projects` for global scope). |
+| `cognex --project <project> --preview-decay 0.95` | Preview confidence decay (`--apply-decay` to commit; `--all-projects` for global scope). |
 | `cognex restore --id MEMORY_ID` | Restore a demoted memory back to active search. |
-| `cognex dream --project payments` | Consolidate recent sessions (checks session/time thresholds; `--force` to run immediately). |
+| `cognex dream --project <project>` | Consolidate recent sessions (checks session/time thresholds; `--force` to run immediately). |
 | `cognex --operations` | Start the MCP server with optional `memory_stats` and `memory_maintenance` enabled. |
 | `cognex plugin-path` | Print the path to the bundled Claude Code plugin and `cognex` agent skill. |
 | `cognex-install --dry-run` | Preview automatic client configuration changes without editing files. |
@@ -406,10 +354,8 @@ Database commands accept `--db-path PATH` to inspect or isolate a specific SQLit
 
 Hooks are **opt-in** and never edit host settings unless configured explicitly:
 
-- **Command hook:** `cognex hook --host <claude|codex|gemini> --project <name>` reads JSON from `stdin`, saves `remember:` prompts, and checkpoints up to 5 IDs before compaction.
-- **Bundled plugin & skill:** Launch Claude Code with `COGNEX_PROJECT=payments claude --plugin-dir "$(cognex plugin-path)"`, or copy `skills/cognex` into `~/.agents/skills/cognex`.
-
-Read the [Optional Capture Hooks guide](https://github.com/Gaurav7974/cognex/blob/main/docs/hooks.md) for setup snippets and synthetic event testing.
+- **Command hook:** `cognex hook --host <claude|codex|gemini> --project <project>` reads JSON from `stdin`, saves `remember:` prompts, and checkpoints up to 5 IDs before compaction.
+- **Bundled plugin & skill:** Launch Claude Code with `COGNEX_PROJECT=<project> claude --plugin-dir "$(cognex plugin-path)"`, or copy `skills/cognex` into `~/.agents/skills/cognex`.
 
 ---
 

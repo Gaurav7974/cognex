@@ -137,6 +137,10 @@ scratch/
 !/docs/hooks.md
 !/docs/tools.md
 !/docs/upgrade-0.3.md
+!/docs/images/
+/docs/images/*
+!/docs/images/architecture.png
+!/docs/images/architecture.excalidraw
 !/docs/benchmarks/
 /docs/benchmarks/*
 !/docs/benchmarks/0.3.0.md
