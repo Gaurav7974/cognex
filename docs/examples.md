@@ -1,23 +1,45 @@
 # Coding workflows
 
+For instructions you can paste into a chat, use the [agent prompts](guides.md). The JSON below shows tool arguments. When startup returns a `session_handle`, include that value in the calls that accept it.
+
 ## Return next week
 
-Start with `cognex_start_session` using a fresh session ID and the same project name each time. For example, save the project fact with `memory_add`.
+Start with `cognex_start_session`. Generate a unique session ID each time.
 
 ```json
-{"project":"billing","content":"Run migrations with Node 20","tags":["runtime"]}
+{"project":"payments","session_id":"payments-001"}
 ```
 
-When the requirement changes, pass the original ID to `memory_add`.
+Save the decision with `memory_add`. Keep the returned ID.
 
 ```json
-{"project":"billing","content":"Run migrations with Node 22","tags":["runtime"],"supersedes":"ORIGINAL_ID"}
+{"project":"payments","memory_type":"decision","source":"user","content":"The queue retries failed invoices. The worker must not retry them independently."}
 ```
 
-End the session with `cognex_end_session`. Pass the `session_handle` from startup whenever one was returned. Include the exact test command, the observed result and the next unfinished step in the summary. On a fresh session, inspect the previous summary and use `recall` to verify the current requirement.
+Pass the pending test to `cognex_end_session`.
 
 ```json
-{"query":"migrations","kind":"memory","filters":{"project":"billing"}}
+{"summary":"Test duplicate deliveries."}
+```
+
+In a new session, call `cognex_start_session` with a new ID and the same project. Check `previous_session.summary` and use `recall` to verify the decision.
+
+```json
+{"kind":"memory","filters":{"project":"payments"},"query":"invoice retries"}
+```
+
+## Follow a correction
+
+If the scheduler takes ownership of retries, call `memory_add` again. Replace `ORIGINAL_ID` with the first ID in both examples.
+
+```json
+{"project":"payments","memory_type":"decision","source":"user","content":"The scheduler now retries failed invoices. The worker must not retry them independently.","supersedes":"ORIGINAL_ID"}
+```
+
+Use `recall` with the original citation. Verify that the returned memory ID matches the replacement. Omit `resolve_current` to inspect the earlier record.
+
+```json
+{"kind":"memory","filters":{"project":"payments"},"source_id":"ORIGINAL_ID","resolve_current":true,"detail":"full"}
 ```
 
 ## Hand off to another coding agent
@@ -25,17 +47,55 @@ End the session with `cognex_end_session`. Pass the `session_handle` from startu
 Use `note_reasoning` to preserve a rejected approach.
 
 ```json
-{"project":"billing","kind":"rejection","content":"Rejected local retries because the queue already retries failed invoices."}
+{"project":"payments","kind":"rejection","content":"Rejected local retries because the scheduler already retries failed invoices."}
 ```
 
 Use `handoff_create` to package pending work.
 
 ```json
-{"project":"billing","goal_stack":["Finish invoice retries"],"in_flight_ops":["Run duplicate delivery tests"]}
+{"project":"payments","goal_stack":["Finish invoice retries"],"in_flight_ops":["Run duplicate delivery tests"]}
 ```
 
 On the same installation, pass the entire returned `serialized` string as `manifest_json` to `handoff_resume`. Check the status before continuing. Recheck current evidence with `recall` because a snapshot may predate a correction.
 
+## Use Cognex from Python
+
+This example creates a temporary database, saves a decision and looks it up by project. Use a persistent file path to keep records across runs.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from cognex import MemoryEntry, MemoryStore
+
+with TemporaryDirectory() as directory:
+    store = MemoryStore(Path(directory) / "example.db")
+    try:
+        store.save(MemoryEntry(
+            id="build-cache",
+            project="build-tools",
+            content="Use SQLite for the offline build cache.",
+        ))
+        for hit in store.search(query="offline", project="build-tools", limit=5):
+            print(hit.id, hit.content)
+    finally:
+        store.close()
+```
+
+Expected output
+
+```text
+build-cache Use SQLite for the offline build cache.
+```
+
 ## Try the working demo
 
-From the checkout, run `python -m pip install .` and `python examples/fresh_session.py`. The demo starts two independent MCP processes against a temporary database and checks that the second can find the first process's saved source ID.
+From the Cognex checkout, run the [session example](../examples/session_workflow.py) in a temporary environment.
+
+```bash
+uv run --no-project --with . python examples/session_workflow.py
+```
+
+With Cognex already installed in the active Python environment, run `python examples/session_workflow.py` directly. Two separate MCP processes share a temporary database. The example checks the saved and recovered IDs and prints the decision, its reason and the next test.
+
+For a smaller example that reports response size, run `python examples/fresh_session.py` in the same installed environment.

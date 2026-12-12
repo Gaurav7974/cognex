@@ -4,6 +4,35 @@ All notable changes to Cognex are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-13
+
+Back up the database and signing keys before upgrading. Read the [0.3 migration guide](docs/upgrade-0.3.md) for client changes and rollback steps.
+
+### Added
+
+- Inspect one project with read-only Markdown output from `cognex export --project NAME`.
+- Locate the bundled agent skill and opt-in Claude Code hooks with `cognex plugin-path`.
+- Rank decision matches by shared terms so questions can include extra words.
+
+- Follow a corrected memory by ID. Query what applied at a date with `valid_at` and what had been recorded by a date with `known_at`.
+- Request complementary evidence, linked replies and estimated response budgets in `recall`.
+- Review quarantined writes locally, restore demoted memories and verify an installation with `cognex doctor`.
+- Support legacy MCP initialization and newer stateless session handles. Optional operations expose usage statistics and maintenance.
+
+### Breaking changes
+
+- Eight tools are exposed by default. Retired aliases and the old Python input types have been removed. See the [upgrade guide](docs/upgrade-0.3.md).
+- Schema 25 tracks per-peer changes. Both peers must run sync protocol 2. Back up databases and keys before the first start.
+- Session IDs must be unique. Decay commands require an explicit project or `--all-projects`. Project exports require a selected project.
+
+### Fixed
+
+- Sync now commits replacements, corrections, deletions and the delivery position together. A failed import rolls back.
+- Saving a current fact no longer reuses an invisible duplicate. Linked replies cannot evict already ranked evidence.
+- Project exports and decay respect scope. Verification checks a prior signed baseline and handles interleaved project events.
+- Connection pools enforce their capacity. In-flight maintenance retains its lock and approval consumption is atomic with the write.
+- Installation respects dry runs, preserves existing client settings and stops on unreadable configurations or failed backups.
+
 ## [0.2.0] - 2026-07-04
 
 ### Added
@@ -162,7 +191,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 - 18 MCP tools across 6 categories: session, memory, trust, ledger, teleport, swarm
-- Persistent SQLite storage at ~/.cognex.db.db/cognex.db
+- Persistent SQLite storage at ~/.cognex.db/cognex.db
 - Session management with start/end/transcript processing
 - Memory add/search/context/decay with relevance scoring
 - Trust engine: per-tool approval tracking with pattern learning

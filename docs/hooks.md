@@ -30,3 +30,27 @@ Test locally with a disposable path in PowerShell.
 '{"session_id":"s","hook_event_name":"UserPromptSubmit","prompt":"remember: prefer a staged rollout"}' | cognex hook --host claude --project demo --db-path demo.db
 '{"session_id":"s","hook_event_name":"SessionStart"}' | cognex hook --host claude --project demo --db-path demo.db
 ```
+
+## Claude Code plugin
+
+The wheel includes a skill and two command hooks. Use the plugin with a persistent `cognex` executable on PATH and the default database. Configure MCP separately. Set the same project slug in the launch shell and the server. Close Claude and clear the variable before switching repositories.
+
+**PowerShell**
+
+```powershell
+$env:COGNEX_PROJECT = "payments"
+claude --plugin-dir "$(cognex plugin-path)"
+Remove-Item Env:COGNEX_PROJECT
+```
+
+**Bash**
+
+```bash
+COGNEX_PROJECT=payments claude --plugin-dir "$(cognex plugin-path)"
+```
+
+The [plugin directory](https://code.claude.com/docs/en/plugins) registers `PreCompact` and `SessionStart` only. It records event metadata, checkpoints up to five source IDs and can return notes to the model. It does not register prompt or tool capture. Avoid duplicate manual hooks. Launch without `--plugin-dir` to disable this local plugin. We tested the hook commands with synthetic events. Actual host dispatch remains unverified.
+
+### Skill only
+
+Run `cognex plugin-path`. Inside that directory, copy the entire `skills/cognex` folder to your agent’s skills directory, for example `~/.agents/skills/cognex` for Codex. Check for an existing skill first. Reload the client and ask it to use the Cognex skill to resume your project. Copying the skill alone does not enable hooks.
