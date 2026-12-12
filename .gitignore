@@ -25,6 +25,13 @@ tests/integration/mcp/.test_mcp*/
 
 # Database files
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite*-wal
+*.sqlite*-shm
 .substrate/
 .cognex/
 
@@ -51,6 +58,8 @@ Thumbs.db
 # AI agent internals
 .sisyphus/
 .commandcode/
+/.agents/
+/.codex/
 .plans/
 
 # Ruff cache
@@ -69,9 +78,23 @@ test_results.txt
 # Internal context files (not for public)
 CONTEXT.md
 
-# Benchmark results
-evaluate/results/
+# Local runs and downloaded data. Keep curated results and fixtures visible.
+/eval/results/run_*.json
+/eval/results/cognex_v*.json
+/eval/evidence_lab/runs/
+/eval/evidence_lab/*.jsonl
+/eval/evidence_lab/results.json
+/eval/**/longmemeval_s_cleaned.json
+/eval/**/locomo10.json
 *.benchmark
+*.onnx
+*.npy
+*.npz
+*.pkl
+*.bak
+*.bak.*
+*.tmp
+
 
 # Kilo planning files
 .kilo/
@@ -94,9 +117,47 @@ fix.md
 *.cert
 secrets/
 credentials/
-.env.local
-.env.*.local
+.env.*
+!.env.example
 *.gpg
 
 # Antigravity artifacts
 scratch/
+
+# Keep private working notes out of the public documentation set.
+/*.md
+!/README.md
+!/SECURITY.md
+!/CHANGELOG.md
+!/CONTRIBUTING.md
+/docs/*
+!/docs/configuration.md
+!/docs/examples.md
+!/docs/guides.md
+!/docs/hooks.md
+!/docs/tools.md
+!/docs/upgrade-0.3.md
+!/docs/benchmarks/
+/docs/benchmarks/*
+!/docs/benchmarks/0.3.0.md
+!/docs/benchmarks/mem0-local.md
+/eval/**/*.md
+!/eval/README.md
+!/eval/MEM0.md
+!/eval/REPRODUCE.md
+/eval/results/*
+!/eval/results/mem0-local/
+!/eval/results/v0.3.0/
+/eval/results/*/*
+!/eval/results/mem0-local/*.jsonl.gz
+!/eval/results/mem0-local/summary.json
+!/eval/results/v0.3.0/*.jsonl.gz
+!/eval/results/v0.3.0/coding.json
+!/eval/results/v0.3.0/coding-updated.json
+!/eval/results/v0.3.0/decisions-before.json
+!/eval/results/v0.3.0/decisions-after.json
+!/eval/results/v0.3.0/tool-costs.json
+!/eval/results/v0.3.0/scale.jsonl
+**/predicted_*/
+/.cognex.db/
+teleport_bundle.json
