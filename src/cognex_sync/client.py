@@ -3,31 +3,28 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import logging
-from datetime import datetime
+from contextlib import asynccontextmanager
 from typing import Any
 
-from cognex_mcp.context import CognexContext
 from cognex.teleport import (
-    sign_bundle,
     get_or_create_keys,
+    sign_bundle,
 )
-from cognex.models import MemoryEntry, StateUnit
-from cognex.ledger import DecisionEntry
-from .protocol import send_msg, recv_msg
-from .delta import DeltaComputer, MergeResolver
+from cognex_mcp.context import CognexContext
 
-logger = logging.getLogger(__name__)
+from .delta import DeltaComputer
+from .protocol import recv_msg, send_msg
 
 
 class SyncClient:
 
-    def __init__(self, host: str, port: int = 7474) -> None:
+    def __init__(self, host: str, port: int = 7474, *, context: CognexContext | None = None) -> None:
         self.host = host
         self.port = port
+        self.context = context
 
-    async def pull_and_merge(self) -> dict[str, Any]:
-        ctx = CognexContext.get_instance()
+    @asynccontextmanager
+    async def _connection(self):
         reader, writer = await asyncio.open_connection(self.host, self.port)
 
         try:
@@ -42,6 +39,7 @@ class SyncClient:
 
             auth_msg = {
                 "type": "auth",
+                "sync_version": 2,
                 "public_key": base64.b64encode(public_pem).decode("utf-8"),
                 "signature": base64.b64encode(signature).decode("utf-8"),
             }
@@ -56,13 +54,18 @@ class SyncClient:
                 )
                 raise PermissionError(f"Sync connection rejected: {err}")
 
-            clocks = DeltaComputer.compute_vector_clock(
-                ctx.engine.store, ctx.ledger, ctx.unit_store
-            )
-            since = min(clocks.values())
+            if status_msg.get("sync_version") != 2:
+                raise RuntimeError("Upgrade both Cognex sync peers to protocol 2")
+            yield reader, writer, status_msg["vector_clock"]
+        finally:
+            writer.close()
+            await writer.wait_closed()
 
-            await send_msg(writer, {"type": "get_delta", "since": since})
-
+    async def pull_and_merge(self) -> dict[str, Any]:
+        ctx = self.context or CognexContext.get_instance()
+        async with self._connection() as (reader, writer, _):
+            clocks = DeltaComputer.compute_vector_clock(ctx.engine.store, ctx.ledger, ctx.unit_store)
+            await send_msg(writer, {"type": "get_delta", "since": clocks})
             response = await recv_msg(reader)
             if not response or response.get("type") != "delta":
                 raise RuntimeError("Invalid delta response from peer")
@@ -70,141 +73,20 @@ class SyncClient:
             delta = response["delta"]
             peer_clocks = response["vector_clock"]
 
-            stats = {"memories": 0, "decisions": 0, "cognitive_units": 0, "conflicts": 0}
-
-            for m_dict in delta.get("memories", []):
-                remote_mem = MemoryEntry.from_dict(m_dict)
-                local_mem = ctx.engine.store.get(remote_mem.id)
-
-                if local_mem:
-                    winner = MergeResolver.resolve_memory_conflict(
-                        local_mem, remote_mem
-                    )
-                    if winner == remote_mem:
-                        ctx.engine.store.delete(local_mem.id)
-                        ctx.engine.store.save(remote_mem)
-                        ctx.audit.append(
-                            event_type="sync_merge_conflict",
-                            payload={
-                                "type": "memory",
-                                "id": remote_mem.id,
-                                "action": "overwritten",
-                            },
-                        )
-                        stats["conflicts"] += 1
-                        stats["memories"] += 1
-                else:
-                    ctx.engine.store.save(remote_mem)
-                    stats["memories"] += 1
-
-            for d_dict in delta.get("decisions", []):
-                remote_dec = DecisionEntry.from_dict(d_dict)
-                local_dec = ctx.ledger.get(remote_dec.id)
-
-                if local_dec:
-                    winner = MergeResolver.resolve_decision_conflict(
-                        local_dec, remote_dec
-                    )
-                    if winner == remote_dec:
-                        ctx.ledger._save(remote_dec)
-                        ctx.audit.append(
-                            event_type="sync_merge_conflict",
-                            payload={
-                                "type": "decision",
-                                "id": remote_dec.id,
-                                "action": "overwritten",
-                            },
-                        )
-                        stats["conflicts"] += 1
-                        stats["decisions"] += 1
-                else:
-                    ctx.ledger._save(remote_dec)
-                    stats["decisions"] += 1
-
-            for u_dict in delta.get("cognitive_units", []):
-                remote_unit = StateUnit(
-                    unit_id=u_dict["unit_id"],
-                    unit_type=u_dict["unit_type"],
-                    content=u_dict["content"],
-                    rationale=u_dict.get("rationale", ""),
-                    scope=u_dict.get("scope", ""),
-                    confidence=u_dict.get("confidence", 1.0),
-                    tags=tuple(u_dict.get("tags", [])),
-                    created_at=datetime.fromisoformat(u_dict["created_at"]),
-                    session_id=u_dict.get("session_id", ""),
-                    project=u_dict.get("project", ""),
-                    override_count=u_dict.get("override_count", 0),
-                    last_verified=datetime.fromisoformat(u_dict["last_verified"])
-                    if u_dict.get("last_verified")
-                    else None,
-                )
-                local_unit = ctx.unit_store.get(remote_unit.unit_id)
-
-                if local_unit:
-                    winner = MergeResolver.resolve_unit_conflict(
-                        local_unit, remote_unit
-                    )
-                    if winner == remote_unit:
-                        ctx.unit_store.save(remote_unit)
-                        ctx.audit.append(
-                            event_type="sync_merge_conflict",
-                            payload={
-                                "type": "cognitive_unit",
-                                "id": remote_unit.unit_id,
-                                "action": "overwritten",
-                            },
-                        )
-                        stats["conflicts"] += 1
-                        stats["cognitive_units"] += 1
-                else:
-                    ctx.unit_store.save(remote_unit)
-                    stats["cognitive_units"] += 1
-
+            stats = DeltaComputer.apply_delta(
+                ctx.engine.store, ctx.ledger, ctx.unit_store, ctx.audit, delta
+            )
             return {
                 "status": "success",
                 "stats": stats,
                 "peer_clock": peer_clocks,
             }
 
-        finally:
-            writer.close()
-            await writer.wait_closed()
-
     async def push(self) -> dict[str, Any]:
-        ctx = CognexContext.get_instance()
-        reader, writer = await asyncio.open_connection(self.host, self.port)
-
-        try:
-            challenge_msg = await recv_msg(reader)
-            if not challenge_msg or challenge_msg.get("type") != "challenge":
-                raise RuntimeError("Invalid handshake: challenge missing")
-
-            challenge = challenge_msg["challenge"]
-
-            private_bytes, public_pem = get_or_create_keys()
-            signature = sign_bundle(challenge, private_bytes)
-
-            auth_msg = {
-                "type": "auth",
-                "public_key": base64.b64encode(public_pem).decode("utf-8"),
-                "signature": base64.b64encode(signature).decode("utf-8"),
-            }
-            await send_msg(writer, auth_msg)
-
-            status_msg = await recv_msg(reader)
-            if not status_msg or not status_msg.get("success"):
-                err = (
-                    status_msg.get("error")
-                    if status_msg
-                    else "Authentication failed"
-                )
-                raise PermissionError(f"Sync connection rejected: {err}")
-
-            peer_clocks = status_msg["vector_clock"]
-            since = min(peer_clocks.values())
-
+        ctx = self.context or CognexContext.get_instance()
+        async with self._connection() as (reader, writer, peer_clocks):
             local_delta = DeltaComputer.compute_delta(
-                ctx.engine.store, ctx.ledger, ctx.unit_store, since
+                ctx.engine.store, ctx.ledger, ctx.unit_store, peer_clocks
             )
 
             await send_msg(writer, {"type": "post_delta", "delta": local_delta})
@@ -219,7 +101,3 @@ class SyncClient:
                 "stats": response.get("stats", {}),
                 "peer_clock": response.get("vector_clock"),
             }
-
-        finally:
-            writer.close()
-            await writer.wait_closed()

@@ -5,17 +5,16 @@ import asyncio
 import base64
 import logging
 import os
-from typing import Any
 
-from cognex_mcp.context import CognexContext
 from cognex.teleport import (
-    verify_signature,
     get_key_fingerprint,
-    get_or_create_keys,
+    verify_signature,
 )
 from cognex.trust import TrustLevel
-from .protocol import send_msg, recv_msg
+from cognex_mcp.context import CognexContext
+
 from .delta import DeltaComputer
+from .protocol import recv_msg, send_msg
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +26,9 @@ class SyncServer:
         host: str = "127.0.0.1",
         port: int = 7474,
         allowed_ips: list[str] | None = None,
+        *, context: CognexContext | None = None,
     ) -> None:
+        self.context = context
         self.host = host
         self.port = port
         self.allowed_ips = allowed_ips or ["127.0.0.1"]
@@ -59,7 +60,7 @@ class SyncServer:
             writer.close()
             return
 
-        ctx = CognexContext.get_instance()
+        ctx = self.context or CognexContext.get_instance()
         try:
             challenge = os.urandom(16).hex()
             await send_msg(writer, {"type": "challenge", "challenge": challenge})
@@ -123,10 +124,15 @@ class SyncServer:
                     writer.close()
                     return
 
+            if auth.get("sync_version") != 2:
+                await send_msg(writer, {"type": "status", "success": False,
+                                        "error": "Upgrade both Cognex sync peers to protocol 2"})
+                return
             await send_msg(
                 writer,
                 {
                     "type": "status",
+                    "sync_version": 2,
                     "success": True,
                     "vector_clock": DeltaComputer.compute_vector_clock(
                         ctx.engine.store, ctx.ledger, ctx.unit_store
@@ -186,6 +192,8 @@ class SyncServer:
                     },
                 )
 
+        except ValueError as exc:
+            await send_msg(writer, {"type": "status", "success": False, "error": str(exc)})
         except Exception as e:
             logger.error("Error in sync server handler: %s", e)
         finally:

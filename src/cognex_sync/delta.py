@@ -1,233 +1,135 @@
-
 from __future__ import annotations
 
-import json
-import logging
-from datetime import datetime
 from typing import Any
 
-from cognex.models import MemoryEntry, StateUnit
 from cognex.ledger import DecisionEntry
-
-logger = logging.getLogger(__name__)
+from cognex.migrations import SYNC_TABLES
+from cognex.models import MemoryEntry, StateUnit
 
 
 class DeltaComputer:
+    @staticmethod
+    def compute_vector_clock(store, ledger, unit_store) -> dict[str, int]:
+        """The last sequence actually committed from each source database."""
+        with store._connect() as conn:
+            return dict(conn.execute("SELECT peer, position FROM sync_received"))
 
-    @classmethod
-    def compute_vector_clock(cls, store, ledger, unit_store) -> dict[str, str]:
-        clock = {
-            "memories": "1970-01-01T00:00:00Z",
-            "decisions": "1970-01-01T00:00:00Z",
-            "cognitive_units": "1970-01-01T00:00:00Z",
-        }
-
-        try:
-            with store._connect() as conn:
-                row = conn.execute("SELECT MAX(created_at) FROM memories").fetchone()
-                if row and row[0]:
-                    clock["memories"] = row[0]
-        except Exception:
-            pass
-
-        try:
-            with ledger._pool.get_connection() as conn:
-                row = conn.execute("SELECT MAX(timestamp) FROM decisions").fetchone()
-                if row and row[0]:
-                    clock["decisions"] = row[0]
-        except Exception:
-            pass
-
-        try:
-            with unit_store._pool.get_connection() as conn:
-                row = conn.execute(
-                    "SELECT MAX(created_at) FROM cognitive_units"
-                ).fetchone()
-                if row and row[0]:
-                    clock["cognitive_units"] = row[0]
-        except Exception:
-            pass
-
-        return clock
-
-    @classmethod
-    def compute_delta(
-        cls, store, ledger, unit_store, since_timestamp: str
-    ) -> dict[str, list[dict[str, Any]]]:
-        delta = {"memories": [], "decisions": [], "cognitive_units": []}
-
-        try:
-            with store._connect() as conn:
-                rows = conn.execute(
-                    "SELECT * FROM memories WHERE created_at > ?",
-                    (since_timestamp,),
-                ).fetchall()
-                delta["memories"] = [
-                    store._row_to_memory(r).as_dict() for r in rows
-                ]
-        except Exception as e:
-            logger.error("Failed to compute memories delta: %s", e)
-
-        try:
-            with ledger._pool.get_connection() as conn:
-                rows = conn.execute(
-                    "SELECT * FROM decisions WHERE timestamp > ?",
-                    (since_timestamp,),
-                ).fetchall()
-                # Resolve row to DecisionEntry manually to avoid circular import issues
-                for r in rows:
-                    entry = DecisionEntry.from_dict(
-                        {
-                            "id": r["id"],
-                            "tool_used": r["tool_used"],
-                            "alternatives": json_loads(r["alternatives"]),
-                            "reasoning": r["reasoning"],
-                            "context": r["context"],
-                            "project": r["project"],
-                            "outcome": r["outcome"],
-                            "outcome_success": r["outcome_success"],
-                            "timestamp": r["timestamp"],
-                            "session_id": r["session_id"],
-                            "tags": json_loads(r["tags"]),
-                        }
-                    )
-                    delta["decisions"].append(entry.as_dict())
-        except Exception as e:
-            logger.error("Failed to compute decisions delta: %s", e)
-
-        try:
-            with unit_store._pool.get_connection() as conn:
-                rows = conn.execute(
-                    "SELECT * FROM cognitive_units WHERE created_at > ?",
-                    (since_timestamp,),
-                ).fetchall()
-                for r in rows:
-                    entry = StateUnit(
-                        unit_id=r["unit_id"],
-                        unit_type=r["unit_type"],
-                        content=r["content"],
-                        rationale=r["rationale"],
-                        scope=r["scope"],
-                        confidence=r["confidence"],
-                        tags=json_loads(r["tags"]),
-                        created_at=datetime.fromisoformat(r["created_at"]),
-                        session_id=r["session_id"],
-                        project=r["project"],
-                        override_count=r["override_count"],
-                        last_verified=datetime.fromisoformat(r["last_verified"])
-                        if r["last_verified"]
-                        else None,
-                    )
-                    delta["cognitive_units"].append(entry.as_dict())
-        except Exception as e:
-            logger.error("Failed to compute cognitive_units delta: %s", e)
-
+    @staticmethod
+    def compute_delta(store, ledger, unit_store, since_timestamp) -> dict[str, Any]:
+        # A legacy timestamp cannot prove delivery. Safely replay the snapshot.
+        positions = since_timestamp if isinstance(since_timestamp, dict) else {}
+        delta = {kind: [] for kind in SYNC_TABLES}
+        with store._connect() as conn, conn:
+            conn.execute("BEGIN")
+            source = conn.execute("SELECT id FROM sync_identity").fetchone()[0]
+            start = positions.get(source, 0)
+            end = conn.execute("SELECT coalesce(max(seq), 0) FROM sync_changes").fetchone()[0]
+            if not isinstance(start, int) or not 0 <= start <= end:
+                raise ValueError("Invalid sync position or restored database")
+            delta.update(source=source, start=start, end=end)
+            for kind, key in SYNC_TABLES.items():
+                rows = conn.execute(f"""
+                    SELECT c.ref, c.revision, c.origin AS writer, c.deleted,
+                           c.project AS owner, r.*
+                    FROM sync_changes c LEFT JOIN {kind} r ON r.{key}=c.ref
+                    WHERE c.kind=? AND c.seq>? ORDER BY c.seq""", (kind, start))
+                for row in rows:
+                    if row["deleted"]:
+                        item = {key: row["ref"], "project": row["owner"], "deleted": True}
+                    elif kind == "memories":
+                        item = store._row_to_memory(row).as_dict()
+                        item.update(original_end=row["original_end"], prior_score=row["prior_score"])
+                    elif kind == "decisions":
+                        item = ledger._row_to_entry(row).as_dict()
+                    else:
+                        item = unit_store._row_to_unit(row).as_dict()
+                    item.update(revision=row["revision"], writer=row["writer"])
+                    delta[kind].append(item)
         return delta
 
-    @classmethod
-    def apply_delta(
-        cls, store, ledger, unit_store, audit, delta: dict[str, list[dict[str, Any]]]
-    ) -> dict[str, int]:
-        stats = {"memories": 0, "decisions": 0, "cognitive_units": 0, "conflicts": 0}
-
-        for m_dict in delta.get("memories", []):
-            remote_mem = MemoryEntry.from_dict(m_dict)
-            local_mem = store.get(remote_mem.id)
-
-            if local_mem:
-                winner = MergeResolver.resolve_memory_conflict(
-                    local_mem, remote_mem
-                )
-                if winner == remote_mem:
-                    store.delete(local_mem.id)
-                    store.save(remote_mem)
-                    audit.append(
-                        event_type="sync_merge_conflict",
-                        payload={
-                            "type": "memory",
-                            "id": remote_mem.id,
-                            "action": "overwritten",
-                        },
-                    )
-                    stats["conflicts"] += 1
-                    stats["memories"] += 1
-            else:
-                store.save(remote_mem)
-                stats["memories"] += 1
-
-        for d_dict in delta.get("decisions", []):
-            remote_dec = DecisionEntry.from_dict(d_dict)
-            local_dec = ledger.get(remote_dec.id)
-
-            if local_dec:
-                winner = MergeResolver.resolve_decision_conflict(
-                    local_dec, remote_dec
-                )
-                if winner == remote_dec:
-                    ledger._save(remote_dec)
-                    audit.append(
-                        event_type="sync_merge_conflict",
-                        payload={
-                            "type": "decision",
-                            "id": remote_dec.id,
-                            "action": "overwritten",
-                        },
-                    )
-                    stats["conflicts"] += 1
-                    stats["decisions"] += 1
-            else:
-                ledger._save(remote_dec)
-                stats["decisions"] += 1
-
-        for u_dict in delta.get("cognitive_units", []):
-            remote_unit = StateUnit(
-                unit_id=u_dict["unit_id"],
-                unit_type=u_dict["unit_type"],
-                content=u_dict["content"],
-                rationale=u_dict.get("rationale", ""),
-                scope=u_dict.get("scope", ""),
-                confidence=u_dict.get("confidence", 1.0),
-                tags=tuple(u_dict.get("tags", [])),
-                created_at=datetime.fromisoformat(u_dict["created_at"]),
-                session_id=u_dict.get("session_id", ""),
-                project=u_dict.get("project", ""),
-                override_count=u_dict.get("override_count", 0),
-                last_verified=datetime.fromisoformat(u_dict["last_verified"])
-                if u_dict.get("last_verified")
-                else None,
-            )
-            local_unit = unit_store.get(remote_unit.unit_id)
-
-            if local_unit:
-                winner = MergeResolver.resolve_unit_conflict(
-                    local_unit, remote_unit
-                )
-                if winner == remote_unit:
-                    unit_store.save(remote_unit)
-                    audit.append(
-                        event_type="sync_merge_conflict",
-                        payload={
-                            "type": "cognitive_unit",
-                            "id": remote_unit.unit_id,
-                            "action": "overwritten",
-                        },
-                    )
-                    stats["conflicts"] += 1
-                    stats["cognitive_units"] += 1
-            else:
-                unit_store.save(remote_unit)
-                stats["cognitive_units"] += 1
-
+    @staticmethod
+    def apply_delta(store, ledger, unit_store, audit, delta):
+        stats = dict.fromkeys(SYNC_TABLES, 0)
+        stats["conflicts"] = 0
+        source = delta.get("source")
+        conflicts = []
+        with store._connect() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if source:
+                previous = conn.execute(
+                    "SELECT position FROM sync_received WHERE peer=?", (source,)
+                ).fetchone()
+                position = previous[0] if previous else 0
+                if delta["end"] <= position:
+                    return stats
+                if delta["start"] > position:
+                    raise ValueError("Missing earlier sync changes")
+            for kind, key in SYNC_TABLES.items():
+                for item in delta.get(kind, []):
+                    ref = item[key]
+                    local = conn.execute(
+                        "SELECT * FROM sync_changes WHERE kind=? AND ref=?", (kind, ref)
+                    ).fetchone()
+                    if local and local["project"] != item.get("project", ""):
+                        raise ValueError("Sync ID belongs to another project")
+                    old = None
+                    correction = False
+                    if local and kind == "memories" and not item.get("deleted"):
+                        old = store.lookup(ref)
+                        target = item.get("superseded_by")
+                        if old and old.superseded_by:
+                            if not target:
+                                continue  # Never reopen a corrected fact.
+                            if old.superseded_by != target:
+                                raise ValueError("Conflicting corrections require reconciliation")
+                        # On first sync after upgrade both revisions may start at 1.
+                        correction = bool(old and target and not old.superseded_by)
+                    if local and source and not correction:
+                        incoming = (item["revision"], int(item.get("deleted", False)), item["writer"])
+                        current = (local["revision"], local["deleted"], local["origin"])
+                        if incoming <= current:
+                            continue
+                    if item.get("deleted"):
+                        if not source:
+                            raise ValueError("Unversioned deletion")
+                        conn.execute(f"DELETE FROM {kind} WHERE {key}=?", (ref,))
+                        # A peer may have missed the original insert entirely.
+                        if not local or local["deleted"]:
+                            conn.execute(
+                                "INSERT OR REPLACE INTO sync_changes(kind,ref,project,origin,deleted) "
+                                "VALUES (?,?,?,?,1)", (kind, ref, item["project"], item["writer"]),
+                            )
+                    elif kind == "memories":
+                        memory = MemoryEntry.from_dict(item)
+                        if not source and old and MergeResolver.resolve_memory_conflict(old, memory) == old:
+                            continue
+                        store.replace_from_sync(conn, memory, item.get("original_end"), item.get("prior_score"))
+                    elif kind == "decisions":
+                        ledger._write(conn, DecisionEntry.from_dict(item))
+                    else:
+                        unit_store._write(conn, StateUnit.from_dict(item))
+                    if source:
+                        conn.execute(
+                            "UPDATE sync_changes SET revision=?, origin=? WHERE kind=? AND ref=?",
+                            (item["revision"], item["writer"], kind, ref),
+                        )
+                    if local:
+                        conflicts.append((kind, ref, item.get("project", "")))
+                    stats[kind] += 1
+            for item in delta.get("memories", []):
+                target = item.get("superseded_by")
+                if target and (target == item["id"] or not conn.execute(
+                    "SELECT 1 FROM sync_changes WHERE kind='memories' AND ref=? AND project=?",
+                    (target, item["project"]),
+                ).fetchone()):
+                    raise ValueError("Invalid correction target")
+            if source:
+                conn.execute("INSERT OR REPLACE INTO sync_received VALUES (?,?)", (source, delta["end"]))
+        for kind, ref, project in conflicts:
+            audit.append(event_type="sync_merge_conflict", project=project,
+                         payload={"type": kind, "id": ref, "action": "updated"})
+        stats["conflicts"] = len(conflicts)
         return stats
-
-
-def json_loads(val: Any) -> Any:
-    if not val:
-        return []
-    try:
-        return json.loads(val)
-    except Exception:
-        return []
 
 
 class MergeResolver:
